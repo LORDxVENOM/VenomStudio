@@ -1,0 +1,90 @@
+[
+ {
+  "id": "swarm",
+  "name": "swarm",
+  "description": "Unlock the power of agent swarms.",
+  "path": "plugins/swarm.json",
+  "readme": "plugins/swarm.md",
+  "builtin": true
+ },
+ {
+  "id": "android-cli-plugin",
+  "name": "android-cli-plugin",
+  "description": "Core tools and knowledge required to develop for Android.",
+  "path": "plugins/android-cli-plugin.json",
+  "readme": "plugins/android-cli-plugin.md",
+  "builtin": true
+ },
+ {
+  "id": "modern-web-guidance-plugin",
+  "name": "modern-web-guidance-plugin",
+  "description": "Keep your coding agent up to date with the latest web best practices.",
+  "path": "plugins/modern-web-guidance-plugin.json",
+  "readme": "plugins/modern-web-guidance-plugin.md",
+  "builtin": true
+ },
+ {
+  "id": "google-antigravity-sdk",
+  "name": "google-antigravity-sdk",
+  "description": "Using the Google Antigravity Python SDK to build AI agents",
+  "path": "plugins/google-antigravity-sdk.json",
+  "readme": "",
+  "builtin": true
+ },
+ {
+  "id": "science",
+  "name": "science",
+  "description": "Curated collection of agent skills for science tasks.",
+  "path": "plugins/science.json",
+  "readme": "plugins/science.md",
+  "builtin": true
+ },
+ {
+  "id": "firebase",
+  "name": "firebase",
+  "description": "Prototype, build & run modern apps that users love with Firebase's backend, AI, and operational infrastructure.",
+  "path": "plugins/firebase.json",
+  "readme": "",
+  "builtin": true
+ },
+ {
+  "id": "chrome-devtools-plugin",
+  "name": "chrome-devtools-plugin",
+  "description": "Reliable automation, in-depth debugging, and performance analysis in Chrome using Chrome DevTools and Puppeteer",
+  "path": "plugins/chrome-devtools-plugin.json",
+  "readme": "",
+  "builtin": true
+ },
+ {
+  "id": "flutter",
+  "name": "flutter",
+  "description": "Official plugin for Dart and Flutter that installs Flutter/Dart Skills, Rules, Custom Agents, and Dart MCP server for building natively compiled, visually stunning applications for mobile, web, desktop, and embedded devices from a single codebase",
+  "path": "plugins/flutter.json",
+  "readme": "plugins/flutter.md",
+  "builtin": true
+ },
+ {
+  "id": "data-agent-kit-plugin",
+  "name": "data-agent-kit-plugin",
+  "description": "This plugin provides a specialized suite of skills for data engineers and database practitioners working on Google Cloud. It acts as an expert assistant, allowing you to use natural language prompts in your preferred coding agent to architect complex data pipelines, transform data with dbt, write Spark and BigQuery SQL notebooks, and orchestrate end-to-end workflows across GCP's data ecosystem.",
+  "path": "plugins/data-agent-kit-plugin.json",
+  "readme": "plugins/data-agent-kit-plugin.md",
+  "builtin": true
+ },
+ {
+  "id": "gemini-api",
+  "name": "gemini-api",
+  "description": "Build applications with the Gemini Interactions API and Live API, including text, image, video, and speech generation, managed agents, and real-time multimodal streaming.",
+  "path": "plugins/gemini-api.json",
+  "readme": "plugins/gemini-api.md",
+  "builtin": true
+ },
+ {
+  "id": "google-developer-knowledge",
+  "name": "google-developer-knowledge",
+  "description": "Search and retrieve official documentation across Google Cloud, Gemini, Android, Firebase, Flutter, and Web. Requires Google Cloud credentials (ADC) or an API key.",
+  "path": "plugins/google-developer-knowledge.json",
+  "readme": "plugins/google-developer-knowledge.md",
+  "builtin": true
+ }
+]

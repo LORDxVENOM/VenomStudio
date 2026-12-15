@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="460" viewBox="0 0 640 460">
+<rect width="640" height="460" fill="#ffffff"/>
+<text x="320" y="34" text-anchor="middle" font-size="20" font-family="sans-serif" font-weight="bold" fill="#222">VenomStudio language share (source lines)</text>
+<path d="M 230,220 L 230.0,50.0 A 170,170 0 0 1 201.5,387.6 Z" fill="#4C72B0" stroke="#ffffff" stroke-width="2"/>
+<path d="M 230,220 L 201.5,387.6 A 170,170 0 0 1 135.4,78.8 Z" fill="#55A868" stroke="#ffffff" stroke-width="2"/>
+<path d="M 230,220 L 135.4,78.8 A 170,170 0 0 1 230.0,50.0 Z" fill="#C44E52" stroke="#ffffff" stroke-width="2"/>
+<rect x="40" y="60" width="18" height="18" fill="#4C72B0"/>
+<text x="68" y="74" font-size="14" font-family="sans-serif" fill="#222">Java/Kotlin (Android shell, WebView bridge, LiteRT-LM SDK, downloads, file I/O) — 52.7%</text>
+<rect x="40" y="94" width="18" height="18" fill="#55A868"/>
+<text x="68" y="108" font-size="14" font-family="sans-serif" fill="#222">JavaScript/HTML/CSS (WebView UI: chat, Models/Images, settings) — 37.9%</text>
+<rect x="40" y="128" width="18" height="18" fill="#C44E52"/>
+<text x="68" y="142" font-size="14" font-family="sans-serif" fill="#222">Rust (venomcore pure-logic JNI core) — 9.4%</text>
+<text x="320" y="430" text-anchor="middle" font-size="13" font-family="sans-serif" fill="#666">Measured by source lines: Java 5708, JS 4109, Rust 1018 (total 10835 lines). llama.cpp/sd-cli are C/C++ native binaries.</text>
+</svg>

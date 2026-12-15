@@ -1,0 +1,17 @@
+# Signing secrets — NEVER commit
+keystore.jks
+keystore-pass.txt
+
+# Build outputs
+out/
+.tmp/
+*.apk
+*.idsig
+
+# Rust build artifacts
+rust/venomcore/target/
+
+# Prebuilt native binaries bundled into the APK (see README "Building";
+# the release APK on the Releases page contains them)
+assets/engine/
+assets/linux/

@@ -1,0 +1,62 @@
+# VenomStudio
+
+**Offline AI studio for Android.** Chat with local GGUF (llama.cpp) and
+LiteRT-LM models, generate images with local diffusion GGUFs, edit code,
+run commands in Android shell or a real Termux environment, and use
+**Agent mode** — where the local model can call tools (files, shell,
+downloads) under your confirmation. No account, no API key, no cloud,
+no token limits: everything runs on your phone.
+
+## Features
+
+- **Chat** — GGUF and LiteRT-LM models, image attachments (vision models),
+  file attachments, personas, skills/plugins
+- **Agent mode** — the local model uses tools (`shell`, `listDir`,
+  `readFile`, `writeFile`, `download`) with a confirmation popup before
+  shell/write/download actions, max 10 steps
+- **Image Studio** — single-file diffusion GGUFs (SD 1.5/2.x/SDXL…),
+  Vulkan/OpenCL acceleration, "Recommended for this device"
+- **Models** — built-in catalog, Hugging Face search, paste-a-link and
+  local import; resumable downloads that survive restarts
+- **Editor + Terminal + Git** — file manager, Android shell or bundled
+  Termux (`pkg install …` works), git summary/actions
+- **Minecraft chats** — chat about a world/addon source
+
+Models and chats live in shared storage under `VenomStudio/`
+(`models/GGUF`, `models/LiteRT-LM`, `Chat/`), so they survive app updates.
+
+## Building
+
+```sh
+# requires: JDK, d8, aapt2/aapt, apksigner, zipalign, Android SDK platform jar
+# and a Rust toolchain for rust/venomcore (optional; build falls back to Java)
+bash build.sh   # -> VenomStudio.apk
+```
+
+`build.sh` signs with `keystore.jks` using the password from
+`keystore-pass.txt` (git-ignored — create your own keystore/pass file,
+or set the `KEYSTORE_PASS` environment variable).
+
+Prebuilt native binaries (`assets/engine/` — llama.cpp / stable-diffusion.cpp
+/ git; `assets/linux/` — proot + Termux bootstrap) are **not in git**
+(they are large). The release APK on the Releases page contains them.
+To build a full APK yourself, place compatible aarch64 binaries in those
+folders first.
+
+## Security
+
+- No API keys, no analytics, no tracking. Model downloads go directly
+  over HTTPS to Hugging Face / the link you paste.
+- `allowBackup=false` — app data is not backed up to the cloud.
+- HTTPS-only networking (plain HTTP allowed only to the on-device
+  llama.cpp server at `127.0.0.1`). See `res/xml/network_security_config.xml`.
+- WebView file-URL access restricted; mixed content blocked;
+  Safe Browsing on; WebView debugging socket only in debug builds.
+- Only the launcher activity is exported; the foreground service is not.
+- Signing key + password are never committed (see `.gitignore`).
+
+## License
+
+GPLv3 for this project's own code (see `LICENSE`). Bundled third-party
+components keep their own licenses (llama.cpp, stable-diffusion.cpp,
+proot, Termux packages, LiteRT-LM, …).
