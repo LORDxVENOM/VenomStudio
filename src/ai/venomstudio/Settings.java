@@ -139,7 +139,7 @@ public final class Settings {
             } catch (Exception ignored) {}
             if (f.getParentFile() != null && f.getParentFile().getAbsolutePath().equals(gguf.getAbsolutePath())) continue;
             if (f.getParentFile() != null && f.getParentFile().getAbsolutePath().equals(litert.getAbsolutePath())) continue;
-            java.io.File targetDir = "GGUF".equals(fmt) ? gguf : litert;
+            java.io.File targetDir = ("GGUF".equals(fmt) || "Projector".equals(fmt)) ? gguf : litert;
             if (!targetDir.exists() && !targetDir.mkdirs()) continue;
             java.io.File target = new java.io.File(targetDir, f.getName());
             if (target.exists()) { try { f.delete(); } catch (Exception ignored) {} continue; }

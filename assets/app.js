@@ -37,6 +37,8 @@
     {id:'smollm2-17b', name:'SmolLM2 1.7B Instruct (Q4)', format:'GGUF', size:'1.1 GB', ram:'3 GB RAM', ctx:'8192', desc:'Solid small assistant with low overhead.', url:'https://huggingface.co/bartowski/SmolLM2-1.7B-Instruct-GGUF/resolve/main/SmolLM2-1.7B-Instruct-Q4_K_M.gguf?download=true', file:'SmolLM2-1.7B-Instruct-Q4_K_M.gguf'},
     {id:'phi35-mini', name:'Phi-3.5 Mini Instruct (Q4)', format:'GGUF', size:'2.4 GB', ram:'5 GB RAM', ctx:'8192', desc:'Smarter reasoning, needs more RAM.', url:'https://huggingface.co/bartowski/Phi-3.5-mini-instruct-GGUF/resolve/main/Phi-3.5-mini-instruct-Q4_K_M.gguf?download=true', file:'Phi-3.5-mini-instruct-Q4_K_M.gguf'},
     {id:'gemma2-2b', name:'Gemma 2 2B Instruct (Q4)', format:'GGUF', size:'1.7 GB', ram:'4 GB RAM', ctx:'8192', desc:'Good quality Google Gemma GGUF for llama.cpp.', url:'https://huggingface.co/bartowski/gemma-2-2b-it-GGUF/resolve/main/gemma-2-2b-it-Q4_K_M.gguf?download=true', file:'gemma-2-2b-it-Q4_K_M.gguf'},
+    {id:'smolvlm-500m', name:'SmolVLM 500M Instruct (Q8) · Vision', format:'GGUF', vision:true, size:'545 MB', ram:'2 GB RAM', ctx:'4096', desc:'Vision model: sees photos and answers questions about them. Downloads the matching mmproj projector automatically. Best for phones.', url:'https://huggingface.co/ggml-org/SmolVLM-500M-Instruct-GGUF/resolve/main/SmolVLM-500M-Instruct-Q8_0.gguf?download=true', file:'SmolVLM-500M-Instruct-Q8_0.gguf', mmprojUrl:'https://huggingface.co/ggml-org/SmolVLM-500M-Instruct-GGUF/resolve/main/mmproj-SmolVLM-500M-Instruct-Q8_0.gguf?download=true', mmprojFile:'mmproj-SmolVLM-500M-Instruct-Q8_0.gguf'},
+    {id:'qwen25-vl-3b', name:'Qwen2.5-VL 3B Instruct (Q4) · Vision', format:'GGUF', vision:true, size:'2.8 GB', ram:'5 GB RAM', ctx:'8192', desc:'Smarter vision-language model for image understanding, OCR and detailed photo Q&A. Needs more RAM.', url:'https://huggingface.co/ggml-org/Qwen2.5-VL-3B-Instruct-GGUF/resolve/main/Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf?download=true', file:'Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf', mmprojUrl:'https://huggingface.co/ggml-org/Qwen2.5-VL-3B-Instruct-GGUF/resolve/main/mmproj-Qwen2.5-VL-3B-Instruct-Q8_0.gguf?download=true', mmprojFile:'mmproj-Qwen2.5-VL-3B-Instruct-Q8_0.gguf'},
     {id:'litert-qwen3', name:'Qwen3 0.6B (LiteRT-LM)', format:'LiteRT', size:'0.6 GB', ram:'2 GB RAM', ctx:'2048', desc:'Public LiteRT-LM model. Runs with the bundled LiteRT runtime.', url:'https://huggingface.co/gbpeck/Qwen3-0.6B-litertlm-jinja/resolve/main/Qwen3-0.6B.litertlm?download=true', file:'Qwen3-0.6B.litertlm'}
   ];
 
@@ -54,6 +56,7 @@
     termTabs:[{id:'t1',name:'Terminal 1',out:'VenomStudio terminal\n',cwd:''}], activeTerm:'t1',
     linux:{installed:false, mode:'android', busy:false},
     agent:{on:false, running:false, stopped:false, steps:0}, _agentPending:{},
+    voice:{listening:false, base:''},
     git:{}, addMenu:false, pickedModel:null, engine:{installed:false}
   };
   function init() {
@@ -104,7 +107,7 @@
       onboarded:false, workspace:'/storage/emulated/0/VenomStudio', theme:'dark', bgImage:'', blur:0, dim:35, cardAlpha:62,
       fontSize:14, tabSize:4, temp:0.7, topP:0.9, maxTokens:512, systemPrompt:'', template:'auto', persona:'builder',
       modelPath:'', ctx:4096, threads:4, liveReload:true, sidebar:true,
-      imageBackend:'auto', focus:false, imageModelPath:'', imageThreads:10, agent:false
+      imageBackend:'auto', focus:false, imageModelPath:'', imageThreads:10, agent:false, speakReplies:false
     }, S.settings||{});
     const _wsBefore = S.settings.workspace;
     S.settings.workspace = normalizeWorkspace(S.settings.workspace);
@@ -146,6 +149,8 @@
     $('#pluginAllBtn').onclick = () => setAllActive('plugin', true);
     $('#pluginNoneBtn').onclick = () => setAllActive('plugin', false);
     $('#sendBtn').onclick = onSend;
+    $('#micBtn').onclick = toggleVoice;
+    $('#speakStopBtn').onclick = () => { call('stopSpeak'); };
     $('#chatInput').addEventListener('keydown', e => {
       if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); onSend(); }
     });
@@ -330,8 +335,8 @@
   function renderModelPill() {
     const loaded = !!S.server.running && !!S.server.name;
     $('#modelDot').className = 'dot ' + (loaded ? 'ok' : (S.engine.installed ? 'warn' : ''));
-    $('#modelPillText').textContent = loaded ? S.server.name : 'No model loaded';
-    $('#composerModel').textContent = loaded ? S.server.name : 'No model loaded';
+    $('#modelPillText').textContent = loaded ? ((S.server.vision ? '👁 ' : '') + S.server.name) : 'No model loaded';
+    $('#composerModel').textContent = loaded ? (S.server.name + (S.server.vision ? ' · Vision' : '')) : 'No model loaded';
     const imgSel = (!loaded && S.image && S.image.selected) ? ((S.image.models||[]).find(m=>m.path===S.image.selected&&m.kind==='image')||null) : null;
     $('#engineMiniText').textContent = loaded ? S.server.name : (imgSel ? imgSel.name : (S.engine.installed ? 'engine ready' : 'engine not installed'));
     $('#engineDot').className = 'dot ' + (loaded ? 'ok' : (S.engine.installed ? 'warn' : ''));
@@ -1207,7 +1212,7 @@
   }
   // Pick the smallest model that still fits (most likely to run on this phone).
   function recommendedModel() {
-    const gguf = CATALOG.filter(m => m.format === 'GGUF');
+    const gguf = CATALOG.filter(m => m.format === 'GGUF' && !m.vision);
     const notInstalled = gguf.filter(m => !S.models.some(x => x.name === m.file || (x.name||'').toLowerCase() === m.file.toLowerCase()));
     if (!notInstalled.length) return gguf[0] || null;
     notInstalled.sort((a,b) => ramNeeded(a) - ramNeeded(b));
@@ -1237,7 +1242,7 @@
   function catalogCard(m, compact) {
     const installed = S.models.some(x => x.name === m.file || (x.name||'').toLowerCase() === m.file.toLowerCase());
     return `<div class="catalog-card">
-      <div class="catalog-top"><div><h4>${esc(m.name)}</h4>${m.recommended?'<span class="badge recommended">Recommended</span>':''}</div><span class="badge ${m.format==='GGUF'?'gguf':'litert'}">${m.format}</span></div>
+      <div class="catalog-top"><div><h4>${esc(m.name)}</h4>${m.recommended?'<span class="badge recommended">Recommended</span>':''}${m.vision?'<span class="badge vision">Vision</span>':''}</div><span class="badge ${m.format==='GGUF'?'gguf':'litert'}">${m.format}</span></div>
       ${compact?'':`<p>${esc(m.desc)}</p>`}
       <div class="catalog-meta"><span>${esc(m.size)}</span><span>${esc(m.ram)}</span><span>ctx ${esc(m.ctx)}</span>${installed?'<span class="badge installed">Downloaded</span>':''}</div>
       <div class="catalog-actions">
@@ -1251,7 +1256,7 @@
     showModal(`<h3>${esc(m.name)}</h3>
       <p>${esc(m.desc)}</p>
       <div class="catalog-meta" style="margin:0 0 14px"><span class="badge ${m.format==='GGUF'?'gguf':'litert'}">${m.format}</span><span>${esc(m.size)}</span><span>${esc(m.ram)}</span><span>ctx ${esc(m.ctx)}</span></div>
-      <p class="small-note">Download source: Hugging Face (direct file). ${m.format==='LiteRT'?'<br><b>Note:</b> LiteRT models run with the bundled LiteRT-LM runtime.':''}</p>
+      <p class="small-note">Download source: Hugging Face (direct file). ${m.format==='LiteRT'?'<br><b>Note:</b> LiteRT models run with the bundled LiteRT-LM runtime.':''}${m.vision?'<br><b>Vision:</b> the matching mmproj projector downloads automatically next to the model and loads with it.':''}</p>
       <div class="row"><button class="ghost-btn" id="modalCancel">Close</button><button class="primary-btn" id="modalOk">Download</button></div>`);
     $('#modalCancel').onclick = closeModal;
     $('#modalOk').onclick = () => { closeModal(); startCatalogDownload(m); };
@@ -1259,6 +1264,7 @@
   function startCatalogDownload(m) {
     if (!m) return;
     call('startDownload', m.url, m.file, '');
+    if (m.mmprojUrl && m.mmprojFile) call('startDownload', m.mmprojUrl, m.mmprojFile, '');
   }
 
   function renderModels() {
@@ -1277,6 +1283,7 @@
           <h4 title="${esc(m.name)}">${esc(m.name)}</h4>
           <div class="sub">
             <span class="badge ${badge}">${esc(label)}</span>
+            ${m.vision ? '<span class="badge vision">Vision</span>' : ''}
             <span>${esc(m.sizeText || fmtBytes(m.size))}</span>
             <span>${esc(shortPath(m.dir || parentDir(m.path)))}</span>
           </div>
@@ -2051,6 +2058,7 @@
     const meta = !user && m.stats ? `<div class="meta"><span>${Number(m.stats.tokPerSec||0).toFixed(1)} tok/s</span><span>${m.stats.tokens||0} tokens</span><span>TTFT ${m.stats.ttftMs||0}ms</span></div>` : '';
     const actions = !user && !m.streaming ? `<div class="actions">
       <button data-copy="${i}"><svg class="ico" style="width:13px;height:13px"><use href="#i-copy"/></svg>Copy</button>
+      <button data-speak="${i}"><svg class="ico" style="width:13px;height:13px"><use href="#i-speaker"/></svg>Speak</button>
       ${i===S.messages.length-1?`<button data-retry="${i}"><svg class="ico" style="width:13px;height:13px"><use href="#i-retry"/></svg>Retry</button>`:''}
       <button data-delmsg="${i}"><svg class="ico" style="width:13px;height:13px"><use href="#i-trash"/></svg>Delete</button>
     </div>` : (user && !S.generating ? `<div class="actions"><button data-edit="${i}"><svg class="ico" style="width:13px;height:13px"><use href="#i-edit"/></svg>Edit</button></div>` : '');
@@ -2059,6 +2067,7 @@
 
   function bindMsgActions() {
     $$('#chatList [data-copy]').forEach(b=>b.onclick=()=>{ const m=S.messages[+b.dataset.copy]; copyText(m?.content||''); });
+    $$('#chatList [data-speak]').forEach(b=>b.onclick=()=>{ const m=S.messages[+b.dataset.speak]; if (m && m.content) call('speak', m.content); });
     $$('#chatList [data-delmsg]').forEach(b=>b.onclick=()=>{ S.messages.splice(+b.dataset.delmsg,1); saveChat(); renderChat(); });
     $$('#chatList [data-retry]').forEach(b=>b.onclick=()=>retryLast());
     $$('#chatList [data-edit]').forEach(b=>b.onclick=()=>{ const m=S.messages[+b.dataset.edit]; if(m){ $('#chatInput').value=m.content; autosizeChat(); $('#chatInput').focus(); } });
@@ -2075,6 +2084,7 @@
     const text = $('#chatInput').value.trim();
     if (!text) return;
     if (!S.server.running) { toast('Load a model first (Models tab)'); go('models'); return; }
+    call('stopSpeak');
     if (S.agent.on) { S.agent.running = true; S.agent.stopped = false; S.agent.steps = 0; }
     $('#chatInput').value=''; autosizeChat(); localStorage.removeItem('vs_draft');
     S.lastUser = text;
@@ -2099,11 +2109,15 @@
   function sendToModel() {
     const persona = PERSONAS[S.settings.persona] || PERSONAS.builder;
     const ctx = Math.max(1024, Number(S.settings.ctx) || 4096);
+    const imgs = S.attachments.filter(a=>a.kind==='image' && a.dataUrl).map(a=>a.dataUrl);
     let maxOut = Number(S.settings.maxTokens ?? 512);
     // Leave enough room for the prompt. If the user asked for a huge response,
     // cap it so the request can never exceed the loaded context.
     maxOut = Math.max(64, Math.min(maxOut, Math.max(128, Math.floor(ctx * 0.45))));
-    let promptBudget = Math.max(256, ctx - maxOut - 96); // safety margin for template tokens
+    if (imgs.length) maxOut = Math.max(64, Math.min(maxOut, Math.floor(ctx * 0.35)));
+    // Vision images consume context tokens too; keep room for them.
+    const imageReserve = imgs.length ? Math.min(Math.floor(ctx * 0.45), 1200 * Math.min(2, imgs.length)) : 0;
+    let promptBudget = Math.max(256, ctx - maxOut - 96 - imageReserve); // safety margin for template tokens
     const lastUser = [...S.messages].reverse().find(m => m.role === 'user');
     const userText = lastUser ? lastUser.content : '';
 
@@ -2121,7 +2135,6 @@
       sys += `\n\nCurrent open file: ${tab.path}\nLanguage: ${tab.lang||'plaintext'}\nContent:\n\`\`\`\n${snippet}\n\`\`\``;
     }
 
-    const imgs = S.attachments.filter(a=>a.kind==='image' && a.dataUrl).map(a=>a.dataUrl);
     const docs = S.attachments.filter(a=>a.kind==='file');
     if (docs.length) {
       const docsBudget = Math.max(80, Math.floor(promptBudget * 0.12));
@@ -2179,6 +2192,10 @@
     };
     S.attachments = [];
     renderAttachmentChips();
+    if (imgs.length && !(S.server.running && S.server.vision)) {
+      const textOnly = S.server.runtime === 'LiteRT' ? 'this LiteRT model is text-only' : 'this model has no vision projector';
+      setTimeout(() => toast('Image attached, but ' + textOnly + '. Load SmolVLM / Qwen2.5-VL in Models to let the AI see images.'), 60);
+    }
     call('chat', JSON.stringify(req));
   }
 
@@ -2354,6 +2371,7 @@
     if (stats) renderStats(stats);
     if (agentMaybeContinue()) return;
     saveChat(); renderChat();
+    if (S.settings.speakReplies && last && last.content && last.content.trim()) call('speak', last.content);
   }
 
   function renderStats(stats) {
@@ -2935,6 +2953,8 @@
         <div class="setting-row"><div><label>Chat template</label><span class="hint">Auto detects from model name.</span></div><div class="control"><select id="setTemplate">
           ${['auto','chatml','llama3','llama2','gemma','phi'].map(v=>`<option value="${v}" ${s.template===v?'selected':''}>${v}</option>`).join('')}
         </select></div></div>
+        <div class="setting-row"><div><label>Speak replies aloud</label><span class="hint">Uses the device's offline text-to-speech voice. You can also tap Speak on any reply.</span></div>
+          <div class="control"><label class="switch-label"><input type="checkbox" id="setSpeakReplies" ${s.speakReplies?'checked':''}><span>On</span></label></div></div>
         <div class="setting-row" style="flex-direction:column;align-items:stretch"><div><label>System prompt</label><span class="hint">Extra instructions added to every persona.</span></div>
           <div class="control" style="width:100%"><textarea class="field" id="setSystem" placeholder="Optional. Example: Answer in short code-first steps.">${esc(s.systemPrompt||'')}</textarea></div></div>
       </div>
@@ -2984,6 +3004,7 @@
     $('#setMax').onchange = e => saveSettings({maxTokens:parseInt(e.target.value,10)||512});
     $('#setTemplate').onchange = e => saveSettings({template:e.target.value});
     $('#setSystem').onchange = e => saveSettings({systemPrompt:e.target.value});
+    $('#setSpeakReplies').onchange = e => { S.settings.speakReplies = e.target.checked; saveSettings({speakReplies: e.target.checked}); if (!e.target.checked) call('stopSpeak'); };
     $('#setCtx').onchange = e => saveSettings({ctx:parseInt(e.target.value,10)||4096});
     $('#setThreads').onchange = e => saveSettings({threads:parseInt(e.target.value,10)||4});
     $('#setImageBackend').onchange = e => saveSettings({imageBackend:e.target.value});
@@ -3405,9 +3426,31 @@
     toast(message || 'Chat error');
   }
 
+  function toggleVoice() {
+    const mb = $('#micBtn');
+    if (S.voice.listening) {
+      S.voice.listening = false;
+      call('stopVoiceInput');
+      if (mb) { mb.classList.remove('live'); mb.title = 'Voice input (offline)'; }
+      const inp = $('#chatInput'); if (inp) inp.placeholder = 'Ask your local model…';
+      return;
+    }
+    S.voice.base = ($('#chatInput').value || '').trim();
+    S.voice.listening = true;
+    if (mb) { mb.classList.add('live'); mb.title = 'Stop voice input'; }
+    const inp = $('#chatInput'); if (inp) inp.placeholder = 'Listening… speak now';
+    call('startVoiceInput');
+  }
+
   // ---------- native events ----------
   window.VS = {
     handleBack() {
+      if (S.voice && S.voice.listening) {
+        S.voice.listening = false; call('stopVoiceInput');
+        const b=$('#micBtn'); if(b){ b.classList.remove('live'); b.title='Voice input (offline)'; }
+        const inp=$('#chatInput'); if(inp) inp.placeholder='Ask your local model…';
+        return true;
+      }
       if ($('#sheetRoot').innerHTML.trim()) { closeSheet(); return true; }
       if ($('#modalRoot').innerHTML.trim()) { closeModal(); return true; }
       if (S.addMenu) { toggleAddMenu(); return true; }
@@ -3440,6 +3483,9 @@
           S.attachments.push(e);
           renderAttachmentChips();
           toast('Added: ' + (e.name||'attachment'));
+          if (e.kind==='image' && !(S.server.running && S.server.vision)) {
+            setTimeout(()=>toast('Tip: images need a Vision model — download SmolVLM in Models.'), 900);
+          }
           break;
         case 'toast': toast(e.message || ''); break;
         case 'permission':
@@ -3483,7 +3529,7 @@
           break;
         }
         case 'modelLoaded':
-          S.server = {running:true, name:e.name||'', path:e.path||'', runtime:e.runtime||''};
+          S.server = {running:true, name:e.name||'', path:e.path||'', runtime:e.runtime||'', vision:!!e.vision};
           S.settings.modelPath = e.path||'';
           if (e.ctx) S.settings.ctx = Number(e.ctx);
           if (e.threads) S.settings.threads = Number(e.threads);
@@ -3503,6 +3549,55 @@
           S.server = {running:false,name:'',path:''};
           renderModelPill(); renderModels(); toast('Model unloaded');
           break;
+        case 'voiceState': {
+          const st = e.state || 'idle';
+          const inputLive = st==='starting' || st==='listening' || st==='speaking' || st==='processing';
+          S.voice.listening = inputLive;
+          const mb = $('#micBtn'); if (mb) {
+            mb.classList.toggle('live', inputLive);
+            mb.title = inputLive ? 'Stop voice input' : 'Voice input (offline)';
+          }
+          const sb = $('#speakStopBtn'); if (sb) sb.style.display = (st==='speaking_reply') ? 'flex' : 'none';
+          const inp = $('#chatInput');
+          if (inp) {
+            if (inputLive) inp.placeholder = st==='processing' ? 'Transcribing…' : (st==='speaking' ? 'Hearing you…' : 'Listening… speak now');
+            else inp.placeholder = 'Ask your local model…';
+          }
+          break;
+        }
+        case 'voicePartial': {
+          const inp = $('#chatInput');
+          if (inp) {
+            const base = S.voice.base ? S.voice.base.replace(/\s+$/,'') + ' ' : '';
+            inp.value = base + (e.text || '');
+            autosizeChat();
+          }
+          break;
+        }
+        case 'voiceResult': {
+          S.voice.listening = false;
+          const mb = $('#micBtn'); if (mb) { mb.classList.remove('live'); mb.title = 'Voice input (offline)'; }
+          const sb = $('#speakStopBtn'); if (sb) sb.style.display = 'none';
+          const inp = $('#chatInput');
+          if (inp) {
+            const base = S.voice.base ? S.voice.base.replace(/\s+$/,'') + ' ' : '';
+            inp.value = base + (e.text || '');
+            autosizeChat();
+            inp.focus();
+            inp.placeholder = 'Ask your local model…';
+            localStorage.setItem('vs_draft', inp.value);
+            toast('Voice captured — edit or tap send');
+          }
+          break;
+        }
+        case 'voiceError': {
+          S.voice.listening = false;
+          const mb = $('#micBtn'); if (mb) { mb.classList.remove('live'); mb.title = 'Voice input (offline)'; }
+          const sb = $('#speakStopBtn'); if (sb) sb.style.display = 'none';
+          const inp = $('#chatInput'); if (inp) inp.placeholder = 'Ask your local model…';
+          toast(e.message || 'Voice input failed');
+          break;
+        }
         case 'chatToken':
           if (S.mc.generating) { mcAppendToken(e.text || ''); break; }
           appendToken(e.text || '');
@@ -3786,7 +3881,7 @@
   function openAttachSheet() {
     showSheet(`<h3>Add to Chat</h3><p>Attach local content to your next message. Everything stays on-device.</p>
       <div class="pick-card" data-att="camera"><div class="big">📷</div><strong>Camera Photo</strong><span>Take a photo with your camera to attach directly to the chat.</span></div>
-      <div class="pick-card" data-att="image"><div class="big">🖼️</div><strong>Photo / Image</strong><span>The model sees the image directly (LiteRT vision models). Big photos are shrunk first.</span></div>
+      <div class="pick-card" data-att="image"><div class="big">🖼️</div><strong>Photo / Image</strong><span>The AI sees the image with a Vision model (SmolVLM / Qwen2.5-VL). Big photos are shrunk first.</span></div>
       <div class="pick-card" data-att="file"><div class="big">📄</div><strong>Document / File</strong><span>Copied from your phone into the chat. Text files are read into the prompt.</span></div>
       <div class="pick-card" data-att="files"><div class="big">📁</div><strong>From Files</strong><span>Attach any file from your workspace without copying it first.</span></div>`);
     $$('#sheetRoot [data-att]').forEach(el => el.onclick = () => {
@@ -3872,7 +3967,7 @@
           <div class="model-icon"><svg class="ico"><use href="#i-cpu"/></svg></div>
           <div class="grow" style="flex:1;min-width:0">
             <strong>${esc(m.name)}</strong>
-            <span><span class="badge ${m.format==='GGUF'?'gguf':'litert'}">${esc(m.format||'')}</span> ${esc(m.sizeText||fmtBytes(m.size))} · ctx ${esc(String(S.settings.ctx||4096))}</span>
+            <span><span class="badge ${m.format==='GGUF'?'gguf':'litert'}">${esc(m.format||'')}</span> ${m.vision?'<span class="badge vision">Vision</span> ':''}${esc(m.sizeText||fmtBytes(m.size))} · ctx ${esc(String(S.settings.ctx||4096))}</span>
           </div>
           ${active ? '<svg class="ico" style="color:#7ee39a"><use href="#i-check"/></svg>' : `<button class="primary-btn" data-msload="${esc(m.path)}">Load</button>`}
         </div>

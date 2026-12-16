@@ -60,6 +60,7 @@ public final class Bridge {
     public static final int REQ_MC_FOLDER = 208;
     public static final int REQ_MC_ZIP = 209;
     public static final int REQ_PERM = 100;
+    public static final int REQ_AUDIO = 101;
 
     private final MainActivity activity;
     private final Context c;
@@ -133,6 +134,289 @@ public final class Bridge {
         ui.post(new Runnable() {
             @Override public void run() { Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show(); }
         });
+    }
+
+    // ---------------------------------------------------------------- voice
+
+    private android.speech.SpeechRecognizer speech;
+    private boolean voiceListening;
+    private android.speech.tts.TextToSpeech tts;
+    private boolean ttsReady;
+    private String pendingSpeak;
+
+    /** Start offline speech-to-text input (user taps the mic button). */
+    @JavascriptInterface
+    public void startVoiceInput() {
+        if (Build.VERSION.SDK_INT >= 23
+                && activity.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            ui.post(new Runnable() {
+                @Override public void run() {
+                    try {
+                        activity.requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, REQ_AUDIO);
+                    } catch (Exception e) {
+                        emit("voiceError", obj("message", "Could not request microphone permission"));
+                    }
+                }
+            });
+            return;
+        }
+        ui.post(new Runnable() { @Override public void run() { startVoiceOnUi(); } });
+    }
+
+    private void destroySpeech() {
+        android.speech.SpeechRecognizer s = speech;
+        speech = null;
+        voiceListening = false;
+        if (s == null) return;
+        try { s.setRecognitionListener(null); } catch (Throwable ignored) {}
+        try { s.cancel(); } catch (Throwable ignored) {}
+        try { s.destroy(); } catch (Throwable ignored) {}
+    }
+
+    private void startVoiceOnUi() {
+        try {
+            destroySpeech();
+            boolean onDevice = false;
+            if (Build.VERSION.SDK_INT >= 31) {
+                // API 31+: strictly use Android's on-device recognizer (offline only).
+                boolean available = true;
+                if (Build.VERSION.SDK_INT >= 33) {
+                    try { available = android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(c); }
+                    catch (Throwable t) { available = false; }
+                }
+                if (!available) {
+                    emit("voiceError", obj("message", "Offline speech recognition isn't available. In Android Settings, download your language for on-device speech (Languages & input → On-device speech recognition), then try again."));
+                    return;
+                }
+                try {
+                    speech = android.speech.SpeechRecognizer.createOnDeviceSpeechRecognizer(activity);
+                    onDevice = speech != null;
+                } catch (Throwable t) { speech = null; }
+                if (speech == null) {
+                    emit("voiceError", obj("message", "Offline speech recognition isn't available on this device. Download an on-device speech language in Android Settings, then try again."));
+                    return;
+                }
+            } else {
+                boolean avail;
+                try { avail = android.speech.SpeechRecognizer.isRecognitionAvailable(c); } catch (Throwable t) { avail = false; }
+                if (!avail) {
+                    emit("voiceError", obj("message", "Speech recognition isn't available on this device. Enable a speech service with offline language data in Android settings."));
+                    return;
+                }
+                try {
+                    speech = android.speech.SpeechRecognizer.createSpeechRecognizer(activity);
+                } catch (Throwable e) {
+                    emit("voiceError", obj("message", "Speech recognition isn't available on this device."));
+                    return;
+                }
+            }
+            final boolean off = onDevice;
+            speech.setRecognitionListener(new android.speech.RecognitionListener() {
+                @Override public void onReadyForSpeech(android.os.Bundle params) { emit("voiceState", obj("state", "listening")); }
+                @Override public void onBeginningOfSpeech() { emit("voiceState", obj("state", "speaking")); }
+                @Override public void onRmsChanged(float rmsdB) {}
+                @Override public void onBufferReceived(byte[] buffer) {}
+                @Override public void onEndOfSpeech() { emit("voiceState", obj("state", "processing")); }
+                @Override public void onError(int error) {
+                    voiceListening = false;
+                    emit("voiceError", obj2("message", speechErrorMessage(error), "code", error));
+                    destroySpeech();
+                }
+                @Override public void onResults(android.os.Bundle results) {
+                    voiceListening = false;
+                    ArrayList<String> matches = results == null ? null
+                            : results.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION);
+                    String text = (matches != null && !matches.isEmpty() && matches.get(0) != null) ? matches.get(0).trim() : "";
+                    if (text.isEmpty()) emit("voiceError", obj("message", "Didn't catch that — please try again."));
+                    else emit("voiceResult", obj3("text", text, "final", true, "onDevice", off));
+                    destroySpeech();
+                }
+                @Override public void onPartialResults(android.os.Bundle partial) {
+                    ArrayList<String> matches = partial == null ? null
+                            : partial.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION);
+                    String text = (matches != null && !matches.isEmpty() && matches.get(0) != null) ? matches.get(0).trim() : "";
+                    if (!text.isEmpty()) emit("voicePartial", obj("text", text));
+                }
+                @Override public void onEvent(int eventType, android.os.Bundle params) {}
+            });
+            android.content.Intent i = new android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            i.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            String lang = java.util.Locale.getDefault().toLanguageTag();
+            i.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, lang);
+            i.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, lang);
+            i.putExtra(android.speech.RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+            i.putExtra(android.speech.RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+            // Preference hint for older devices; API 31+ already uses the on-device recognizer.
+            i.putExtra(android.speech.RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
+            i.putExtra(android.speech.RecognizerIntent.EXTRA_CALLING_PACKAGE, c.getPackageName());
+            speech.startListening(i);
+            voiceListening = true;
+            emit("voiceState", obj("state", "starting"));
+        } catch (Throwable e) {
+            voiceListening = false;
+            destroySpeech();
+            emit("voiceError", obj("message", "Could not start voice input: " + e.getMessage()));
+        }
+    }
+
+    private static String speechErrorMessage(int error) {
+        switch (error) {
+            case 1: case 2: case 4: case 11:
+                return "Offline speech recognition couldn't run. Download your language for on-device speech in Android Settings (Languages & input → On-device speech recognition), then try again.";
+            case 3: return "Microphone audio error — check that no other app is using the mic.";
+            case 5: return "Voice input was interrupted.";
+            case 6: return "Didn't hear anything — tap the mic and speak.";
+            case 7: return "Didn't catch that — please try again.";
+            case 8: return "Speech recognizer is busy — try again in a moment.";
+            case 9: return "Microphone permission is required for voice input.";
+            case 10: return "Too many voice requests — try again in a moment.";
+            case 12: case 13:
+                return "Your language isn't available for offline speech. Download it in Android's on-device speech recognition settings.";
+            default:
+                return "Voice input failed (code " + error + "). Check that offline speech recognition is set up.";
+        }
+    }
+
+    @JavascriptInterface
+    public void stopVoiceInput() {
+        ui.post(new Runnable() {
+            @Override public void run() {
+                destroySpeech();
+                emit("voiceState", obj("state", "idle"));
+            }
+        });
+    }
+
+    /** Speak text aloud using the device's offline TTS engine. */
+    @JavascriptInterface
+    public void speak(final String text) {
+        if (text == null || text.trim().isEmpty()) return;
+        final String clean = speechClean(text);
+        if (clean.isEmpty()) return;
+        ui.post(new Runnable() {
+            @Override public void run() {
+                try {
+                    if (tts != null && ttsReady) { doSpeak(clean); return; }
+                    pendingSpeak = clean;
+                    if (tts == null) {
+                        tts = new android.speech.tts.TextToSpeech(c, new android.speech.tts.TextToSpeech.OnInitListener() {
+                            @Override public void onInit(int status) {
+                                if (status != android.speech.tts.TextToSpeech.SUCCESS) {
+                                    resetTts();
+                                    emit("voiceError", obj("message", "Text-to-speech isn't available on this device."));
+                                    return;
+                                }
+                                try {
+                                    if (tts == null) return;
+                                    java.util.Locale loc = java.util.Locale.getDefault();
+                                    int lang = tts.setLanguage(loc);
+                                    if (lang == android.speech.tts.TextToSpeech.LANG_MISSING_DATA
+                                            || lang == android.speech.tts.TextToSpeech.LANG_NOT_SUPPORTED) {
+                                        loc = java.util.Locale.US;
+                                        lang = tts.setLanguage(loc);
+                                    }
+                                    if (lang == android.speech.tts.TextToSpeech.LANG_MISSING_DATA
+                                            || lang == android.speech.tts.TextToSpeech.LANG_NOT_SUPPORTED) {
+                                        resetTts();
+                                        emit("voiceError", obj("message", "No offline voice is installed for speaking replies. Download a text-to-speech voice in Android Settings."));
+                                        return;
+                                    }
+                                    pickOfflineVoice(tts, loc);
+                                    tts.setSpeechRate(1.0f);
+                                    tts.setOnUtteranceProgressListener(new android.speech.tts.UtteranceProgressListener() {
+                                        @Override public void onStart(String utteranceId) {
+                                            emit("voiceState", obj("state", "speaking_reply"));
+                                        }
+                                        @Override public void onDone(String utteranceId) {
+                                            emit("voiceState", obj("state", "idle"));
+                                        }
+                                        @Override public void onError(String utteranceId) {
+                                            emit("voiceState", obj("state", "idle"));
+                                        }
+                                    });
+                                    ttsReady = true;
+                                    if (pendingSpeak != null) {
+                                        String p = pendingSpeak;
+                                        pendingSpeak = null;
+                                        doSpeak(p);
+                                    }
+                                } catch (Throwable e) {
+                                    resetTts();
+                                    emit("voiceError", obj("message", "Text-to-speech failed: " + e.getMessage()));
+                                }
+                            }
+                        });
+                    }
+                } catch (Throwable e) {
+                    resetTts();
+                    emit("voiceError", obj("message", "Text-to-speech failed: " + e.getMessage()));
+                }
+            }
+        });
+    }
+
+    /** Prefer a non-network voice in the requested language so replies stay offline. */
+    private static void pickOfflineVoice(android.speech.tts.TextToSpeech tts, java.util.Locale loc) {
+        try {
+            java.util.Set<android.speech.tts.Voice> voices = tts.getVoices();
+            if (voices == null || loc == null) return;
+            android.speech.tts.Voice best = null;
+            boolean bestExact = false;
+            for (android.speech.tts.Voice v : voices) {
+                if (v == null || v.isNetworkConnectionRequired()) continue;
+                java.util.Locale vl = v.getLocale();
+                if (vl == null || !loc.getLanguage().equalsIgnoreCase(vl.getLanguage())) continue;
+                boolean exact = loc.getCountry().equalsIgnoreCase(vl.getCountry());
+                if (best == null || (exact && !bestExact)) { best = v; bestExact = exact; }
+            }
+            if (best != null) tts.setVoice(best);
+        } catch (Throwable ignored) {}
+    }
+
+    private void resetTts() {
+        ttsReady = false;
+        pendingSpeak = null;
+        android.speech.tts.TextToSpeech old = tts;
+        tts = null;
+        if (old != null) {
+            try { old.stop(); } catch (Throwable ignored) {}
+            try { old.shutdown(); } catch (Throwable ignored) {}
+        }
+    }
+
+    private void doSpeak(String text) {
+        try {
+            if (tts == null || !ttsReady) return;
+            tts.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "venom-reply");
+        } catch (Throwable ignored) {}
+    }
+
+    @JavascriptInterface
+    public void stopSpeak() {
+        ui.post(new Runnable() {
+            @Override public void run() {
+                pendingSpeak = null;
+                try { if (tts != null) tts.stop(); } catch (Throwable ignored) {}
+                emit("voiceState", obj("state", "idle"));
+            }
+        });
+    }
+
+    /** Strip markdown/code so TTS reads clean sentences instead of symbols. */
+    private static String speechClean(String raw) {
+        String s = raw == null ? "" : raw;
+        try {
+            s = s.replaceAll("(?s)```.*?```", " code block. ");
+            s = s.replaceAll("`([^`]*)`", "$1");
+            s = s.replaceAll("!\\[[^\\]]*\\]\\([^)]*\\)", " image ");
+            s = s.replaceAll("\\[([^\\]]*)\\]\\([^)]*\\)", "$1");
+            s = s.replaceAll("(?m)^\\s{0,3}#{1,6}\\s*", "");
+            s = s.replaceAll("(?m)^\\s*[-*+]\\s+", "");
+            s = s.replaceAll("[*_>#|~]", " ");
+            s = s.replaceAll("\\s+", " ").trim();
+            if (s.length() > 3000) s = s.substring(0, 3000) + "…";
+        } catch (Throwable ignored) {}
+        return s;
     }
 
     // ---------------------------------------------------------------- state
@@ -1002,6 +1286,11 @@ public final class Bridge {
             return;
         }
         final String fmt = ModelStore.formatOf(f.getName());
+        if ("Projector".equals(fmt)) {
+            emit("modelError", obj("message", f.getName() + " is a vision projector (mmproj), not a chat model. "
+                    + "Download its matching vision model (SmolVLM / Qwen2.5-VL) and load that — the projector is picked up automatically."));
+            return;
+        }
         loadingModel = true;
         emit("modelLoad", obj3("status", "Starting " + fmt + " engine…", "percent", 1, "name", f.getName()));
         pool.execute(new Runnable() {
@@ -1032,6 +1321,7 @@ public final class Bridge {
                         JSONObject loaded = obj5("path", f.getAbsolutePath(), "name", f.getName(),
                                 "loadMs", ms, "ctx", ctx, "threads", threads);
                         try { loaded.put("runtime", "GGUF".equals(fmt) ? "GGUF" : "LiteRT"); } catch (Exception ignored) {}
+                        try { loaded.put("vision", "GGUF".equals(fmt) && LlamaServer.hasVision()); } catch (Exception ignored) {}
                         emit("modelLoaded", loaded);
                     } else {
                         emit("modelError", obj("message", error));
@@ -1069,6 +1359,8 @@ public final class Bridge {
             o.put("runtime", litert ? "LiteRT" : (llama ? "GGUF" : ""));
             o.put("name", litert ? LiteRTClient.loadedName() : LlamaServer.loadedName());
             o.put("path", litert ? LiteRTClient.loadedPath() : LlamaServer.loadedPath());
+            o.put("vision", llama && LlamaServer.hasVision());
+            o.put("ctx", llama ? LlamaServer.loadedCtx() : 2048);
         } catch (Exception ignored) {}
         return o;
     }
@@ -1084,12 +1376,15 @@ public final class Bridge {
         }
         try {
             final JSONObject req = new JSONObject(json);
-            if (!litert && req.optJSONArray("images") != null && req.optJSONArray("images").length() > 0) {
+            final JSONArray attachedImages = req.optJSONArray("images");
+            final boolean hasImages = attachedImages != null && attachedImages.length() > 0;
+            if (!litert && hasImages && !LlamaServer.hasVision()) {
                 JSONArray msgs = req.optJSONArray("messages");
                 if (msgs != null && msgs.length() > 0) {
                     JSONObject last = msgs.optJSONObject(msgs.length() - 1);
                     if (last != null) last.put("content", last.optString("content", "")
-                            + "\n[Attached image — this GGUF model is text-only.]");
+                            + "\n[Attached image — this GGUF model is text-only (no vision projector). "
+                            + "Load a vision model such as SmolVLM-500M or Qwen2.5-VL-3B to let the AI see images.]");
                 }
             }
             JSONObject gen = new JSONObject(); try { gen.put("model", S_or(req)); } catch (Exception ignored) {}
@@ -2487,6 +2782,13 @@ public final class Bridge {
     public void onPermissionResult(int requestCode, String[] permissions, int[] grantResults) {
         boolean granted = false;
         for (int r : grantResults) if (r == PackageManager.PERMISSION_GRANTED) granted = true;
+        if (requestCode == REQ_AUDIO) {
+            boolean mic = grantResults != null && grantResults.length > 0
+                    && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            if (mic) startVoiceOnUi();
+            else emit("voiceError", obj("message", "Microphone permission is required for voice input."));
+            return;
+        }
         final boolean g = granted || storageGranted();
         emit("permission", obj("granted", g));
         storagePending = false;
@@ -2497,6 +2799,8 @@ public final class Bridge {
         try { if (gitProc != null) gitProc.destroy(); } catch (Exception ignored) {}
         try { releaseFocusLocks(); } catch (Exception ignored) {}
         try { restoreDnd(); } catch (Exception ignored) {}
+        try { destroySpeech(); } catch (Throwable ignored) {}
+        try { if (tts != null) { tts.stop(); tts.shutdown(); tts = null; } } catch (Throwable ignored) {}
         LlamaServer.stop(c);
         pool.shutdownNow();
     }

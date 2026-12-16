@@ -60,6 +60,11 @@ public final class ChatClient {
 
     public static void generate(final JSONObject req, final Listener listener) {
         cancelled = false;
+        final JSONArray imgs0 = req.optJSONArray("images");
+        if (imgs0 != null && imgs0.length() > 0 && LlamaServer.hasVision()) {
+            generateVision(req, listener);
+            return;
+        }
         new Thread(new Runnable() {
             @Override public void run() {
                 Stats st = new Stats();
@@ -177,6 +182,204 @@ public final class ChatClient {
                 }
             }
         }, "venom-chat").start();
+    }
+
+    /**
+     * Vision request path: talks to llama.cpp's OpenAI-compatible
+     * /v1/chat/completions endpoint so image_url parts are processed by the
+     * paired mmproj projector (llama.cpp mtmd).
+     */
+    private static void generateVision(final JSONObject req, final Listener listener) {
+        new Thread(new Runnable() {
+            @Override public void run() {
+                Stats st = new Stats();
+                st.model = req.optString("model", LlamaServer.loadedName());
+                long t0 = System.currentTimeMillis();
+                HttpURLConnection conn = null;
+                try {
+                    JSONArray imgs = req.optJSONArray("images");
+                    int imgCount = imgs == null ? 0 : imgs.length();
+                    JSONArray src = req.optJSONArray("messages");
+                    if (src == null) src = new JSONArray();
+                    String system = req.optString("systemPrompt", "");
+                    int maxTokens = Math.max(64, req.optInt("maxTokens", 512));
+                    int ctx = req.optInt("ctx", 0);
+                    if (ctx <= 0) ctx = LlamaServer.loadedCtx();
+
+                    // Find last user message so attachments land on the current question.
+                    int lastUser = -1;
+                    for (int i = src.length() - 1; i >= 0; i--) {
+                        JSONObject m = src.optJSONObject(i);
+                        if (m != null && "user".equals(m.optString("role", ""))) { lastUser = i; break; }
+                    }
+
+                    // Trim older history so prompt text + image tokens fit the context.
+                    int reserveForImages = Math.min(ctx / 2, 1200 * Math.max(1, imgCount));
+                    int textBudgetChars = Math.max(800, (ctx - maxTokens - reserveForImages - 64) * 3);
+                    int totalChars = system.length();
+                    boolean[] keep = new boolean[src.length()];
+                    for (int i = 0; i < src.length(); i++) {
+                        JSONObject m = src.optJSONObject(i);
+                        if (m == null) continue;
+                        keep[i] = i == lastUser;
+                        if (keep[i]) totalChars += m.optString("content", "").length();
+                    }
+                    // Drop oldest history first until text fits with room for image tokens.
+                    for (int i = 0; i < src.length() && totalChars > textBudgetChars; i++) {
+                        if (i == lastUser || keep[i]) continue;
+                        JSONObject m = src.optJSONObject(i);
+                        if (m == null || "system".equals(m.optString("role", ""))) continue;
+                        totalChars -= m.optString("content", "").length();
+                        m.put("content", "");
+                        keep[i] = false;
+                    }
+                    if (totalChars > textBudgetChars && lastUser >= 0) {
+                        JSONObject lu = src.optJSONObject(lastUser);
+                        if (lu != null) {
+                            String c = lu.optString("content", "");
+                            int allowed = Math.max(240, textBudgetChars - (totalChars - c.length()));
+                            if (c.length() > allowed) {
+                                int head = (int) (allowed * 0.6);
+                                int tail = Math.max(60, allowed - head - 30);
+                                lu.put("content", c.substring(0, Math.max(0, head))
+                                        + "\n[... trimmed to fit context ...]\n"
+                                        + c.substring(Math.max(0, c.length() - tail)));
+                            }
+                        }
+                    }
+
+                    JSONArray out = new JSONArray();
+                    if (!system.trim().isEmpty()) {
+                        out.put(new JSONObject().put("role", "system").put("content", system));
+                    }
+                    for (int i = 0; i < src.length(); i++) {
+                        JSONObject m = src.optJSONObject(i);
+                        if (m == null) continue;
+                        String role = m.optString("role", "user");
+                        String content = m.optString("content", "");
+                        if ("system".equals(role)) continue;
+                        if (!keep[i] && i != lastUser) continue;
+                        if (i == lastUser && imgCount > 0) {
+                            JSONArray parts = new JSONArray();
+                            if (!content.isEmpty()) parts.put(new JSONObject().put("type", "text").put("text", content));
+                            for (int k = 0; k < imgCount; k++) {
+                                String u = imgs.optString(k, "");
+                                if (u.isEmpty()) continue;
+                                parts.put(new JSONObject().put("type", "image_url")
+                                        .put("image_url", new JSONObject().put("url", u)));
+                            }
+                            out.put(new JSONObject().put("role", "user").put("content", parts));
+                        } else if (!content.isEmpty()) {
+                            out.put(new JSONObject().put("role", role).put("content", content));
+                        }
+                    }
+                    if (out.length() == 0) {
+                        out.put(new JSONObject().put("role", "user").put("content", ""));
+                    }
+
+                    JSONObject body = new JSONObject();
+                    body.put("model", st.model);
+                    body.put("messages", out);
+                    body.put("stream", true);
+                    body.put("temperature", req.optDouble("temp", 0.7));
+                    body.put("top_p", req.optDouble("topP", 0.9));
+                    body.put("max_tokens", maxTokens);
+                    body.put("cache_prompt", true);
+
+                    conn = (HttpURLConnection) new URL("http://127.0.0.1:" + LlamaServer.PORT + "/v1/chat/completions").openConnection();
+                    current = conn;
+                    conn.setRequestMethod("POST");
+                    conn.setConnectTimeout(5000);
+                    conn.setReadTimeout(0);
+                    conn.setDoOutput(true);
+                    conn.setRequestProperty("Content-Type", "application/json");
+                    conn.setRequestProperty("Accept", "text/event-stream");
+                    OutputStream os = conn.getOutputStream();
+                    os.write(body.toString().getBytes("UTF-8"));
+                    os.flush();
+                    os.close();
+
+                    int code = conn.getResponseCode();
+                    if (code != 200) {
+                        String err = readAll(conn.getErrorStream());
+                        if (err.length() > 400) err = err.substring(0, 400);
+                        listener.onError("Vision engine returned HTTP " + code + (err.isEmpty() ? "" : "\n" + err));
+                        return;
+                    }
+
+                    BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), "UTF-8"));
+                    String line;
+                    int chunks = 0;
+                    boolean first = true;
+                    while ((line = br.readLine()) != null) {
+                        if (cancelled) break;
+                        line = line.trim();
+                        if (line.isEmpty()) continue;
+                        if (line.startsWith("data:")) line = line.substring(5).trim();
+                        if (line.equals("[DONE]")) break;
+                        if (!line.startsWith("{")) continue;
+                        JSONObject j;
+                        try { j = new JSONObject(line); } catch (Exception e) { continue; }
+                        JSONArray choices = j.optJSONArray("choices");
+                        if (choices != null && choices.length() > 0) {
+                            JSONObject ch = choices.optJSONObject(0);
+                            if (ch != null) {
+                                JSONObject delta = ch.optJSONObject("delta");
+                                if (delta == null) delta = ch.optJSONObject("message");
+                                String content = "";
+                                if (delta != null && delta.has("content") && !delta.isNull("content")) {
+                                    content = delta.optString("content", "");
+                                    if ("null".equals(content)) content = "";
+                                }
+                                if (!content.isEmpty()) {
+                                    if (first) {
+                                        st.ttftMs = System.currentTimeMillis() - t0;
+                                        first = false;
+                                    }
+                                    chunks++;
+                                    listener.onToken(content);
+                                    if (chunks % 12 == 0) listener.onStats(st.json());
+                                }
+                            }
+                        }
+                        JSONObject timings = j.optJSONObject("timings");
+                        if (timings != null) {
+                            st.promptTokens = timings.optInt("prompt_n", st.promptTokens);
+                            st.tokens = timings.optInt("predicted_n", st.tokens);
+                            st.promptPerSec = timings.optDouble("prompt_per_second", 0);
+                            st.tokPerSec = timings.optDouble("predicted_per_second", 0);
+                        }
+                        JSONObject usage = j.optJSONObject("usage");
+                        if (usage != null) {
+                            st.promptTokens = usage.optInt("prompt_tokens", st.promptTokens);
+                            int ct = usage.optInt("completion_tokens", 0);
+                            if (ct > 0) st.tokens = ct;
+                        }
+                    }
+                    try { br.close(); } catch (Exception ignored) {}
+                    st.totalMs = System.currentTimeMillis() - t0;
+                    st.cancelled = cancelled;
+                    if (st.tokens <= 0) st.tokens = chunks;
+                    if (st.tokPerSec <= 0 && st.totalMs > 0) {
+                        st.tokPerSec = st.tokens * 1000.0 / Math.max(1, st.totalMs - st.ttftMs);
+                    }
+                    if (st.ttftMs <= 0) st.ttftMs = st.totalMs;
+                    listener.onDone(st.json());
+                } catch (Throwable e) {
+                    if (cancelled) {
+                        st.totalMs = System.currentTimeMillis() - t0;
+                        st.cancelled = true;
+                        st.tokens = 0;
+                        listener.onDone(st.json());
+                    } else {
+                        listener.onError("Vision generation failed: " + e.getMessage());
+                    }
+                } finally {
+                    if (current == conn) current = null;
+                    if (conn != null) conn.disconnect();
+                }
+            }
+        }, "venom-vision").start();
     }
 
     /**

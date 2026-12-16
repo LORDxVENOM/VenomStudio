@@ -20,6 +20,7 @@ public final class LlamaServer {
     private static Process proc;
     private static String loadedPath = "";
     private static String loadedName = "";
+    private static String loadedMmproj = "";
     private static int loadedCtx = 4096;
     private static final StringBuilder log = new StringBuilder();
     private static FileOutputStream logFile;
@@ -43,8 +44,49 @@ public final class LlamaServer {
     public static synchronized String loadedPath() { return loadedPath; }
     public static synchronized String loadedName() { return loadedName; }
     public static synchronized int loadedCtx() { return loadedCtx; }
+    public static synchronized String loadedMmproj() { return loadedMmproj; }
+    public static synchronized boolean hasVision() { return loadedMmproj != null && !loadedMmproj.isEmpty(); }
+
+    /**
+     * Find a matching vision projector (mmproj-*.gguf) next to a GGUF model.
+     * Matches the longest name prefix shared between the model (without its
+     * quantization suffix) and an mmproj file in the same folder, and only
+     * when at least two name parts (and 6+ chars) match. Never pairs an
+     * unrelated projector.
+     */
+    public static File findMmproj(File model) {
+        try {
+            File dir = model.getParentFile();
+            if (dir == null) return null;
+            File[] files = dir.listFiles();
+            if (files == null) return null;
+            String name = model.getName();
+            int dot = name.toLowerCase(java.util.Locale.US).lastIndexOf(".gguf");
+            if (dot > 0) name = name.substring(0, dot);
+            String[] parts = name.split("-");
+            for (int keep = parts.length; keep >= 2; keep--) {
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < keep; i++) { if (i > 0) sb.append('-'); sb.append(parts[i]); }
+                String prefix = sb.toString().toLowerCase(java.util.Locale.US);
+                if (prefix.length() < 6) break;
+                for (File f : files) {
+                    String fn = f.getName().toLowerCase(java.util.Locale.US);
+                    if (!f.isFile() || !fn.endsWith(".gguf") || !fn.startsWith("mmproj")) continue;
+                    String rest = fn.substring(6);
+                    if (rest.startsWith("-") || rest.startsWith("_") || rest.startsWith(".")) rest = rest.substring(1);
+                    if (rest.startsWith(prefix)) return f;
+                }
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
 
     public static Result start(Context c, String modelPath, int ctx, int threads, Progress cb) {
+        return start(c, modelPath, ctx, threads, cb, null);
+    }
+
+    /** mmprojPath may be null: then a matching projector next to the model is auto-detected. */
+    public static Result start(Context c, String modelPath, int ctx, int threads, Progress cb, String mmprojPath) {
         synchronized (LOCK) {
             Result r = new Result();
             File model = new File(modelPath);
@@ -68,6 +110,20 @@ public final class LlamaServer {
                 cmd.add("-t"); cmd.add(String.valueOf(RustCore.clampThreads(threads, Math.max(1, threads))));
                 cmd.add("-b"); cmd.add("256");
                 cmd.add("-ngl"); cmd.add("0");
+                // CPU-only (-ngl 0): don't probe GPU backends. Stale/mismatched
+                // libggml-vulkan.so files next to the binary crash mtmd loading.
+                cmd.add("--device"); cmd.add("none");
+                // Vision: pass the paired mmproj projector when one exists.
+                File proj = null;
+                if (mmprojPath != null && !mmprojPath.trim().isEmpty()) {
+                    File pf = new File(mmprojPath);
+                    if (pf.isFile()) proj = pf;
+                }
+                if (proj == null) proj = findMmproj(model);
+                if (proj != null) {
+                    cmd.add("--mmproj"); cmd.add(proj.getAbsolutePath());
+                    // Vision projector needs enough context for image tokens too.
+                }
                 cmd.add("--no-webui");
                 ProcessBuilder pb = new ProcessBuilder(cmd);
                 Engine.applyEnv(pb, c);
@@ -147,6 +203,7 @@ public final class LlamaServer {
                     if (health()) {
                         loadedPath = model.getAbsolutePath();
                         loadedName = model.getName();
+                        loadedMmproj = proj == null ? "" : proj.getAbsolutePath();
                         loadedCtx = RustCore.clampCtx(ctx, Math.max(512, ctx));
                         r.ok = true;
                         r.name = loadedName;
@@ -180,6 +237,7 @@ public final class LlamaServer {
         proc = null;
         loadedPath = "";
         loadedName = "";
+        loadedMmproj = "";
         if (p != null) {
             try { p.destroy(); } catch (Exception ignored) {}
             try { p.waitFor(); } catch (Exception ignored) {}

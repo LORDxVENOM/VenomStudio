@@ -228,6 +228,7 @@ public final class LiteRTClient {
                                 new com.google.ai.edge.litertlm.ThinkingConfig(false), false, null, template);
 
                         final String text = lastText;
+                        final String[] sendText = {lastText};
                         final int[] lastLen = {0};
                         final String[] prevText = {""};
                         final int[] emittedChars = {0};
@@ -253,10 +254,13 @@ public final class LiteRTClient {
                         try {
                             made = engine.createConversation(cfg);
                         } catch (Throwable visionErr) {
-                            // Text-only models reject multimodal content: retry with plain text.
+                            // Text-only models reject multimodal content: retry with plain text
+                            // and tell the model/user the image could not be seen.
                             if (parts.stream().anyMatch(p -> p instanceof Content.ImageBytes)) {
+                                sendText[0] = lastText + (lastText.isEmpty() ? "" : "\n")
+                                        + "[Attached image — this LiteRT model is text-only, so the image could not be seen.]";
                                 List<Content> textOnly = new ArrayList<>();
-                                if (!text.isEmpty()) textOnly.add(new Content.Text(text));
+                                textOnly.add(new Content.Text(sendText[0]));
                                 parts = textOnly;
                             } else throw visionErr;
                             made = engine.createConversation(cfg);
@@ -265,7 +269,7 @@ public final class LiteRTClient {
                         conv = made;
                         activeConv = made;
 
-                        Contents userContents = parts.isEmpty() ? Contents.Companion.of(text) :
+                        Contents userContents = parts.isEmpty() ? Contents.Companion.of(sendText[0]) :
                                 Contents.Companion.of(parts.toArray(new Content[0]));
 
                         android.util.Log.i("VenomLiteRT", "send start, parts=" + parts.size() + " textLen=" + text.length() + " maxTokens=" + req.optInt("maxTokens", 512));
@@ -347,7 +351,7 @@ public final class LiteRTClient {
 
                         // Text-only: use the string overload to avoid content-array template mismatches.
                         if (images == null || images.length() == 0) {
-                            conv0.sendMessageAsync(text, cb, new java.util.HashMap<String, Object>(), null, null, null,
+                            conv0.sendMessageAsync(sendText[0], cb, new java.util.HashMap<String, Object>(), null, null, null,
                                     req.optInt("maxTokens", 512), null, null);
                         } else {
                             conv0.sendMessageAsync(userContents, cb, new java.util.HashMap<String, Object>(), null, null, null,

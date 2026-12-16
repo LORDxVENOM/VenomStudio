@@ -42,6 +42,7 @@ public final class ModelStore {
                 o.put("sizeText", human(size));
                 o.put("modified", modified);
                 o.put("dir", file.getParent());
+                o.put("vision", "GGUF".equals(format) && LlamaServer.findMmproj(file) != null);
             } catch (Exception ignored) {}
             return o;
         }
@@ -50,12 +51,22 @@ public final class ModelStore {
     private ModelStore() {}
 
     public static String formatOf(String name) {
+        // Vision projectors are companion files, never chat models. Check before
+        // the Rust mirror so it never reports them as a plain GGUF.
+        if (isProjector(name)) return "Projector";
         if (RustCore.isLoaded()) return RustCore.formatOf(name, "Unknown");
         String n = name == null ? "" : name.toLowerCase(Locale.US);
         if (isCacheFile(n)) return "Unknown";
         if (n.endsWith(".gguf")) return "GGUF";
         if (n.endsWith(".tflite") || n.endsWith(".litertlm")) return "LiteRT";
         return "Unknown";
+    }
+
+    /** Vision projectors (mmproj-*.gguf) accompany a vision model, not chat models. */
+    public static boolean isProjector(String name) {
+        if (name == null) return false;
+        String n = name.toLowerCase(Locale.US);
+        return n.startsWith("mmproj") && n.endsWith(".gguf");
     }
 
     /** LiteRT writes *.xnnpack_cache files next to a model — they are not models. */
@@ -178,7 +189,7 @@ public final class ModelStore {
                 continue;
             }
             String fmt = formatOf(f.getName());
-            if (fmt.equals("Unknown")) continue;
+            if (fmt.equals("Unknown") || fmt.equals("Projector")) continue;
             String canon;
             try { canon = f.getCanonicalPath(); } catch (Exception e) { canon = f.getAbsolutePath(); }
             if (!seen.add(canon)) continue;
@@ -267,13 +278,15 @@ public final class ModelStore {
 
     /** The exact destination for a model name, or null if it isn't downloaded yet. */
     public static File existingTarget(Context c, String name) {
-        File dir = "GGUF".equals(formatOf(name)) ? Settings.ggufDir(c) : Settings.litertDir(c);
+        String fmt = formatOf(name);
+        File dir = ("GGUF".equals(fmt) || "Projector".equals(fmt)) ? Settings.ggufDir(c) : Settings.litertDir(c);
         File f = new File(dir, sanitize(name));
         return f.isFile() && f.length() > 1024 ? f : null;
     }
 
     public static File uniqueTarget(Context c, String name) {
-        File dir = "GGUF".equals(ModelStore.formatOf(name))
+        String fmt0 = ModelStore.formatOf(name);
+        File dir = ("GGUF".equals(fmt0) || "Projector".equals(fmt0))
                 ? Settings.ggufDir(c) : Settings.litertDir(c);
         if (!dir.exists()) dir.mkdirs();
         String clean = sanitize(name);
