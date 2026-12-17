@@ -63,6 +63,7 @@
     bindUI();
     const st = jcall('init') || {};
     applyState(st);
+    try { if (window.I18N && S.settings.language) I18N.setLanguage(S.settings.language); } catch (e) {}
     S.agent.on = !!S.settings.agent;
     renderAgentToggle();
     // Default theme: if the settings say bgImage="1" but no background is set
@@ -107,7 +108,8 @@
       onboarded:false, workspace:'/storage/emulated/0/VenomStudio', theme:'dark', bgImage:'', blur:0, dim:35, cardAlpha:62,
       fontSize:14, tabSize:4, temp:0.7, topP:0.9, maxTokens:512, systemPrompt:'', template:'auto', persona:'builder',
       modelPath:'', ctx:4096, threads:4, liveReload:true, sidebar:true,
-      imageBackend:'auto', focus:false, imageModelPath:'', imageThreads:10, agent:false, speakReplies:false
+      imageBackend:'auto', focus:false, imageModelPath:'', imageThreads:10, agent:false, speakReplies:false,
+      language:(window.I18N ? I18N.detect() : 'en')
     }, S.settings||{});
     const _wsBefore = S.settings.workspace;
     S.settings.workspace = normalizeWorkspace(S.settings.workspace);
@@ -2916,7 +2918,15 @@
   // ---------- settings ----------
   function renderSettings() {
     const s = S.settings;
+    const langOpts = (window.I18N ? I18N.languages : [{code:'en',label:'English'}]).map(l =>
+      `<option value="${esc(l.code)}"${(s.language||'en')===l.code?' selected':''}>${esc(l.label)}</option>`).join('');
     $('#settingsBody').innerHTML = `
+      <div class="setting-card">
+        <h3>Language</h3>
+        <p>Choose the language for the app interface.</p>
+        <div class="setting-row"><div><label>App language</label><span class="hint">Changes buttons and menus immediately. English is the fallback for anything not translated yet.</span></div>
+          <div class="control"><select id="setLanguage">${langOpts}</select></div></div>
+      </div>
       <div class="setting-card">
         <h3>Appearance</h3>
         <p>Make VenomStudio yours. Background images are stored locally.</p>
@@ -2990,6 +3000,13 @@
   }
 
   function bindSettings() {
+    const langSel = $('#setLanguage');
+    if (langSel) langSel.onchange = (e) => {
+      const code = e.target.value;
+      if (window.I18N) I18N.setLanguage(code);
+      S.settings.language = code;
+      saveSettings({language: code});
+    };
     $$('#settingsBody [data-theme]').forEach(b=>b.onclick=()=>{ S.settings.theme=b.dataset.theme; saveSettings({theme:S.settings.theme}); applyTheme(); renderSettings(); });
     $('#bgPick').onclick = () => { S.settings.theme='custom'; saveSettings({theme:'custom'}); call('pickImage'); };
     $('#bgClear').onclick = () => { call('clearBackground'); S.settings.bgImage=''; setBackground(''); saveSettings({bgImage:''}); renderSettings(); };

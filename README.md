@@ -13,6 +13,9 @@ no token limits: everything runs on your phone.
   models (SmolVLM-500M / Qwen2.5-VL-3B with their mmproj projector),
   offline voice input (on-device speech recognition) and read-aloud
   replies (offline TTS), file attachments, personas, skills/plugins
+- **10 UI languages** — English, Español, Português, Français, Deutsch,
+  हिन्दी, العربية (RTL), Bahasa Indonesia, Русский, 简体中文; pick one in
+  Settings → Language (falls back to English for untranslated text)
 - **Agent mode** — the local model uses tools (`shell`, `listDir`,
   `readFile`, `writeFile`, `download`) with a confirmation popup before
   shell/write/download actions, max 10 steps
