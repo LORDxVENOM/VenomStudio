@@ -2108,6 +2108,21 @@
     S.lastUser = last; saveChat(); renderChat(); setGenerating(true); sendToModel();
   }
 
+  // Ask the local model to answer in the app's chosen UI language.
+  const REPLY_LANG_NAMES = {
+    es:'Spanish (Español)', pt:'Portuguese (Português)', fr:'French (Français)', de:'German (Deutsch)',
+    hi:'Hindi (हिन्दी)', ar:'Arabic (العربية)', id:'Indonesian (Bahasa Indonesia)', ru:'Russian (Русский)',
+    zh:'Simplified Chinese (简体中文)', ja:'Japanese (日本語)', ko:'Korean (한국어)', it:'Italian (Italiano)',
+    tr:'Turkish (Türkçe)', vi:'Vietnamese (Tiếng Việt)', th:'Thai (ไทย)', bn:'Bengali (বাংলা)',
+    ur:'Urdu (اردو)', fa:'Persian (فارسی)', pl:'Polish (Polski)'
+  };
+  function replyLanguageDirective() {
+    const code = (S.settings && S.settings.language) || (window.I18N ? I18N.current() : 'en');
+    const name = REPLY_LANG_NAMES[code];
+    if (!name) return '';
+    return 'Reply language: ALWAYS write your replies in ' + name + ' — even when the user writes in English or another language, and unless the user explicitly asks for a different language. Keep code, commands, file paths and technical identifiers unchanged.';
+  }
+
   function sendToModel() {
     const persona = PERSONAS[S.settings.persona] || PERSONAS.builder;
     const ctx = Math.max(1024, Number(S.settings.ctx) || 4096);
@@ -2130,6 +2145,8 @@
     const baseCap = Math.max(180, Math.floor(promptBudget * 0.18));
     sys = clipTokens(sys, baseCap);
     if (S.agent.on) sys += '\n\n' + agentManual();
+    const langRule = replyLanguageDirective();
+    if (langRule) sys += '\n\n' + langRule;
     const tab = activeTab();
     if (tab && tab.path) {
       const fileCap = Math.max(120, Math.floor(promptBudget * 0.16));
@@ -3384,6 +3401,8 @@
       const docsBudget = Math.max(80, Math.floor(promptBudget * 0.25));
       sys += '\n\nAttached files:\n' + clipTokens(docs.map(a=>`--- ${a.name} ---\n${a.text}`).join('\n\n'), docsBudget);
     }
+    const mcLangRule = replyLanguageDirective();
+    if (mcLangRule) sys += '\n\n' + mcLangRule;
     S.mc.mcAttachments = [];
     renderMcAttachChips();
 

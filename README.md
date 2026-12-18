@@ -16,7 +16,8 @@ no token limits: everything runs on your phone.
 - **20 UI languages** — English, Español, Português, Français, Deutsch,
   हिन्दी, العربية (RTL), Bahasa Indonesia, Русский, 简体中文, 日本語, 한국어,
   Italiano, Türkçe, Tiếng Việt, ไทย, বাংলা, اردو (RTL), فارسی (RTL), Polski;
-  pick one in Settings → Language (falls back to English for untranslated text)
+  pick one in Settings → Language (falls back to English for untranslated text);
+  AI replies also follow the selected language (chat, agent and Minecraft chat)
 - **Agent mode** — the local model uses tools (`shell`, `listDir`,
   `readFile`, `writeFile`, `download`) with a confirmation popup before
   shell/write/download actions, max 10 steps
