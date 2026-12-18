@@ -159,8 +159,8 @@
 
   "Language": {fa:"زبان", pl:"Język"},
   "App language": {fa:"زبان برنامه", pl:"Język aplikacji"},
-  "Choose the language for the app interface.": {fa:"زبان رابط برنامه را انتخاب کنید.", pl:"Wybierz język interfejsu aplikacji."},
-  "Changes buttons and menus immediately. English is the fallback for anything not translated yet.": {fa:"دکمه‌ها و منوها را فوراً تغییر می‌دهد. هر چیزی که هنوز ترجمه نشده باشد، به انگلیسی نمایش داده می‌شود.", pl:"Natychmiast zmienia przyciski i menu. Angielski jest zastępczy dla wszystkiego, co nie zostało jeszcze przetłumaczone."},
+  "Choose the language for the app, AI replies, Agent mode and Minecraft chat.": {fa:"زبان برنامه، پاسخ‌های هوش مصنوعی، حالت عامل و گفت‌وگوی ماینکرفت را انتخاب کنید.", pl:"Wybierz język aplikacji, odpowiedzi AI, trybu agenta i czatu Minecraft."},
+  "Changes the interface, AI replies, Agent mode and Minecraft chat immediately. English is the fallback for anything not translated yet.": {fa:"رابط، پاسخ‌های هوش مصنوعی، حالت عامل و گفت‌وگوی ماینکرفت را فوراً تغییر می‌دهد. هر چیزی که هنوز ترجمه نشده باشد، به انگلیسی نمایش داده می‌شود.", pl:"Natychmiast zmienia interfejs, odpowiedzi AI, tryb agenta i czat Minecraft. Angielski jest zastępczy dla wszystkiego, co nie zostało jeszcze przetłumaczone."},
   "Appearance": {fa:"ظاهر", pl:"Wygląd"},
   "Make VenomStudio yours. Background images are stored locally.": {fa:"VenomStudio را به سلیقه خودتان درآورید. تصاویر پس‌زمینه به‌صورت محلی ذخیره می‌شوند.", pl:"Spersonalizuj VenomStudio. Obrazy tła są przechowywane lokalnie."},
   "Theme": {fa:"پوسته", pl:"Motyw"},

@@ -63,7 +63,7 @@
     bindUI();
     const st = jcall('init') || {};
     applyState(st);
-    try { if (window.I18N && S.settings.language) I18N.setLanguage(S.settings.language); } catch (e) {}
+    try { const initLang = appLanguage(); if (window.I18N) I18N.setLanguage(initLang); } catch (e) {}
     S.agent.on = !!S.settings.agent;
     renderAgentToggle();
     // Default theme: if the settings say bgImage="1" but no background is set
@@ -111,6 +111,10 @@
       imageBackend:'auto', focus:false, imageModelPath:'', imageThreads:10, agent:false, speakReplies:false,
       language:(window.I18N ? I18N.detect() : 'en')
     }, S.settings||{});
+    if (window.I18N) {
+      const okLang = I18N.languages.some(l => l.code === S.settings.language);
+      if (!okLang) S.settings.language = I18N.detect();
+    }
     const _wsBefore = S.settings.workspace;
     S.settings.workspace = normalizeWorkspace(S.settings.workspace);
     S._workspaceMigrated = !!_wsBefore && _wsBefore !== S.settings.workspace;
@@ -2109,18 +2113,79 @@
   }
 
   // Ask the local model to answer in the app's chosen UI language.
+  // Use plain English language names in prompts: small models sometimes echo
+  // the native-script name (e.g. "বাংলা:") back as a prefix if it appears there.
   const REPLY_LANG_NAMES = {
-    es:'Spanish (Español)', pt:'Portuguese (Português)', fr:'French (Français)', de:'German (Deutsch)',
-    hi:'Hindi (हिन्दी)', ar:'Arabic (العربية)', id:'Indonesian (Bahasa Indonesia)', ru:'Russian (Русский)',
-    zh:'Simplified Chinese (简体中文)', ja:'Japanese (日本語)', ko:'Korean (한국어)', it:'Italian (Italiano)',
-    tr:'Turkish (Türkçe)', vi:'Vietnamese (Tiếng Việt)', th:'Thai (ไทย)', bn:'Bengali (বাংলা)',
-    ur:'Urdu (اردو)', fa:'Persian (فارسی)', pl:'Polish (Polski)'
+    en:'English',
+    es:'Spanish', pt:'Portuguese', fr:'French', de:'German',
+    hi:'Hindi', ar:'Arabic', id:'Indonesian', ru:'Russian',
+    zh:'Simplified Chinese', ja:'Japanese', ko:'Korean', it:'Italian',
+    tr:'Turkish', vi:'Vietnamese', th:'Thai', bn:'Bengali',
+    ur:'Urdu', fa:'Persian', pl:'Polish'
   };
+  // Native-language reminders anchor weak local models (e.g. 0.6B) to the
+  // chosen reply language much more reliably than English-only instructions.
+  const REPLY_LANG_REMINDERS = {
+    en:'Answer in English only. No language label. Do not repeat this note.',
+    es:'Responde solo en español. Sin etiqueta de idioma. No repitas esta nota.',
+    pt:'Responda apenas em português. Sem rótulo de idioma. Não repita esta nota.',
+    fr:'Réponds uniquement en français. Sans étiquette de langue. Ne répète pas cette note.',
+    de:'Antworte nur auf Deutsch. Keine Sprachbezeichnung voranstellen. Wiederhole diesen Hinweis nicht.',
+    hi:'केवल हिंदी में उत्तर दें। भाषा का लेबल न लगाएं। इस निर्देश को दोहराएं नहीं।',
+    ar:'أجب بالعربية فقط. بدون تسمية للغة. لا تكرر هذه الملاحظة.',
+    id:'Jawab hanya dalam bahasa Indonesia. Tanpa label bahasa. Jangan ulangi catatan ini.',
+    ru:'Отвечай только на русском. Без подписи языка. Не повторяй эту инструкцию.',
+    zh:'只用简体中文回答。不要加语言标签。不要重复这条说明。',
+    ja:'必ず日本語だけで答えてください。言語名のラベルは付けないでください。この指示を繰り返さないでください。',
+    ko:'한국어로만 답하세요. 언어 이름을 붙이지 마세요. 이 지시를 반복하지 마세요.',
+    it:'Rispondi solo in italiano. Senza etichetta della lingua. Non ripetere questa nota.',
+    tr:'Yalnızca Türkçe yanıtla. Dil etiketi kullanma. Bu notu tekrarlama.',
+    vi:'Chỉ trả lời bằng tiếng Việt. Không ghi nhãn ngôn ngữ. Không lặp lại ghi chú này.',
+    th:'ตอบเป็นภาษาไทยเท่านั้น ห้ามใส่ป้ายชื่อภาษา ห้ามพูดซ้ำข้อความนี้',
+    bn:'শুধু বাংলায় উত্তর দিন। ভাষার নামের লেবেল দেবেন না। এই নির্দেশটি পুনরাবৃত্তি করবেন না।',
+    ur:'صرف اردو میں جواب دیں۔ زبان کا لیبل نہ لگائیں۔ اس ہدایت کو دہرائیں نہیں۔',
+    fa:'فقط به فارسی پاسخ بده. برچسب نام زبان را اضافه نکن. این دستور را تکرار نکن.',
+    pl:'Odpowiadaj tylko po polsku. Bez etykiety języka. Nie powtarzaj tej uwagi.'
+  };
+  // Single source of truth: the rendered UI language. Keep the saved setting
+  // and the DOM/i18n layer in sync so the model gets the same language the
+  // user sees, even after upgrades or invalid/old saved values.
+  function appLanguage() {
+    const known = (window.I18N ? I18N.languages : Object.keys(REPLY_LANG_NAMES)).map(l => l.code || l);
+    let code = S.settings && S.settings.language;
+    if (!code || known.indexOf(code) < 0) code = window.I18N ? I18N.current() : 'en';
+    if (known.indexOf(code) < 0) code = 'en';
+    if (window.I18N && I18N.current() !== code) { try { I18N.setLanguage(code); } catch (e) {} }
+    if (S.settings && S.settings.language !== code) S.settings.language = code;
+    return code;
+  }
   function replyLanguageDirective() {
-    const code = (S.settings && S.settings.language) || (window.I18N ? I18N.current() : 'en');
+    const code = appLanguage();
     const name = REPLY_LANG_NAMES[code];
+    const nativeRule = REPLY_LANG_REMINDERS[code];
     if (!name) return '';
-    return 'Reply language: ALWAYS write your replies in ' + name + ' — even when the user writes in English or another language, and unless the user explicitly asks for a different language. Keep code, commands, file paths and technical identifiers unchanged.';
+    return 'Reply language: ALWAYS write your entire reply in ' + name + ' only, even if the user, earlier messages or attached files use another language, unless the user explicitly asks for a different language.'
+      + (code === 'en' ? '' : ' Do not answer in English by default; the selected reply language is ' + name + '.')
+      + ' Never begin with a language name. Keep code, commands, file paths and technical identifiers unchanged.'
+      + (nativeRule ? ' ' + nativeRule : '');
+  }
+  // Small models (especially 0.6B) follow an instruction much better when it
+  // appears in the newest turn too, and the tail of the message survives
+  // context trimming in both ChatClient and LiteRTClient.
+  function appendLanguageReminder(msgs, useNative) {
+    const code = appLanguage();
+    const name = REPLY_LANG_NAMES[code];
+    if (!name || !msgs || !msgs.length) return;
+    const reminder = useNative && REPLY_LANG_REMINDERS[code]
+      ? REPLY_LANG_REMINDERS[code]
+      : 'Answer in ' + name + ' only. No language label. Do not repeat this note.';
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      const m = msgs[i];
+      if (m && m.role === 'user') {
+        m.content = String(m.content || '') + '\n\n[' + reminder + ']';
+        break;
+      }
+    }
   }
 
   function sendToModel() {
@@ -2145,11 +2210,17 @@
     const baseCap = Math.max(180, Math.floor(promptBudget * 0.18));
     sys = clipTokens(sys, baseCap);
     if (S.agent.on) {
-      if (agentNeedsTools(userText)) sys += '\n\n' + agentManual();
+      // After a tool result the agent loop must keep its tool manual even if
+      // the result text is short or has no task keyword (e.g. "(empty folder)").
+      const continuing = S.agent.running && /^\[Tool result\]/.test(String(userText || ''));
+      if (continuing || agentNeedsTools(userText)) sys += '\n\n' + agentManual();
       else sys += '\n\nThis message is a greeting or casual question. Answer it directly in plain text. Do NOT call any tools.';
     }
+    // The language rule is appended at the very end of the system prompt
+    // (after skills, attached files and open-file context) so small models
+    // weight it last, but reserve its tokens up front so trimming keeps room.
     const langRule = replyLanguageDirective();
-    if (langRule) sys += '\n\n' + langRule;
+    const langRuleCost = langRule ? estimateTokens(langRule) + 2 : 0;
     const tab = activeTab();
     if (tab && tab.path) {
       const fileCap = Math.max(120, Math.floor(promptBudget * 0.16));
@@ -2179,7 +2250,7 @@
     }
     if (!msgs.length && lastUser) msgs.push({role:'user', content:lastUser.content});
 
-    const used = estimateTokens(sys) + msgs.reduce((n,m)=>n + estimateTokens(m.content) + 12, 0) + 96;
+    const used = estimateTokens(sys) + msgs.reduce((n,m)=>n + estimateTokens(m.content) + 12, 0) + 96 + langRuleCost;
     const activeSkills = (S.skills||[]).filter(x => isSkillActive(x.id));
     const activePlugins = (S.plugins||[]).filter(x => isPluginActive(x.id));
     let activeBudget = Math.max(0, promptBudget - used);
@@ -2190,16 +2261,20 @@
 
     // Final guard: if we are still over budget (long user message, unusual
     // tokenizer), drop the active-skill bodies first, then oldest history.
-    let total = estimateTokens(sys) + msgs.reduce((n,m)=>n + estimateTokens(m.content) + 12, 0);
+    let total = estimateTokens(sys) + msgs.reduce((n,m)=>n + estimateTokens(m.content) + 12, 0) + langRuleCost;
     if (total > promptBudget - 32) {
       const activeBlockStart = sys.indexOf('\n\n[ACTIVE ');
       if (activeBlockStart >= 0) sys = sys.slice(0, activeBlockStart);
-      total = estimateTokens(sys) + msgs.reduce((n,m)=>n + estimateTokens(m.content) + 12, 0);
+      total = estimateTokens(sys) + msgs.reduce((n,m)=>n + estimateTokens(m.content) + 12, 0) + langRuleCost;
     }
     while (msgs.length > 1 && total > promptBudget - 32) {
       msgs.shift();
-      total = estimateTokens(sys) + msgs.reduce((n,m)=>n + estimateTokens(m.content) + 12, 0);
+      total = estimateTokens(sys) + msgs.reduce((n,m)=>n + estimateTokens(m.content) + 12, 0) + langRuleCost;
     }
+    if (langRule) sys += '\n\n' + langRule;
+    // Reinforce the chosen reply language on the newest user turn so small
+    // models and trimmed prompts still answer in the app's language.
+    appendLanguageReminder(msgs, false);
 
     const req = {
       messages: msgs,
@@ -2263,16 +2338,23 @@
     toast(S.agent.on ? 'Agent mode ON — the model can use files, shell and downloads' : 'Agent mode OFF');
   }
   // Agent mode should only use tools for real tasks. Greetings and casual
-  // chat must get a normal answer instead of a file/shell loop.
-  const AGENT_TASK_WORDS = /(file|folder|dir|list|read|open|write|edit|create|delete|remove|move|rename|run|execute|shell|terminal|command|download|upload|install|git|commit|push|pull|build|compile|test|debug|fix|code|script|project|workspace|model|models|gguf|litert|search|find|scan|inspect|zip|extract|copy|make|app|website|server|mod|plugin|pack|world|minecraft)/i;
+  // chat must get a normal answer instead of a file/shell loop. Task words
+  // include all UI languages so non-English requests still trigger tools.
+  const AGENT_TASK_WORDS = /(file|folder|dir|list|read|open|write|edit|create|delete|remove|move|rename|run|execute|shell|terminal|command|download|upload|install|git|commit|push|pull|build|compile|test|debug|fix|code|script|project|workspace|model|models|gguf|litert|search|find|scan|inspect|zip|extract|copy|make|app|website|server|mod|plugin|pack|world|minecraft|component|function|refactor|archivo|carpeta|directorio|lista|listar|leer|lee|abrir|abre|escribir|escribe|crear|crea|borrar|borra|eliminar|elimina|mover|mueve|renombrar|renombra|ejecutar|ejecuta|comando|descargar|descarga|subir|sube|instalar|instala|proyecto|c[oó]digo|modelo|buscar|busca|encontrar|encuentra|revisar|revisa|inspecciona|comprimir|extraer|extrae|copiar|copia|hacer|haz|sitio|p[aá]gina|servidor|arquivo|pasta|diret[oó]rio|leia|ler|abra|escrever|escreva|crie|criar|apagar|apague|excluir|exclua|mover|mova|renomear|renomeie|executar|execute|baixar|baixe|enviar|envie|instale|projeto|procure|procurar|busque|verifique|extraia|copie|fa[cç]a|fichier|dossier|r[eé]pertoire|liste|lister|lire|lis|ouvrir|ouvre|[eé]crire|[eé]cris|cr[eé]er|cr[eé]e|supprimer|supprime|d[eé]placer|d[eé]place|renommer|renomme|ex[eé]cuter|ex[eé]cute|commande|t[eé]l[eé]charger|t[eé]l[eé]charge|t[eé]l[eé]verser|installer|installe|projet|mod[eè]le|chercher|cherche|trouver|trouve|v[eé]rifier|v[eé]rifie|extraire|extrais|copier|copie|fais|faire|site|serveur|datei|ordner|verzeichnis|auflisten|lies|lesen|[oö]ffnen|[oö]ffne|schreib|schreiben|erstelle|erstellen|l[oö]sche|l[oö]schen|entferne|verschiebe|umbenennen|benenne|ausf[uü]hren|f[uü]hre|befehl|herunterladen|hochladen|installiere|projekt|modell|suche|suchen|finde|finden|pr[uü]fe|pr[uü]fen|entpacke|entpacken|kopiere|kopieren|mach|machen|seite|website|cartella|elenco|leggi|apri|scrivi|elimina|cancella|sposta|rinomina|esegui|scarica|carica|installa|progetto|codice|modello|cerca|trova|controlla|estrai|copia|fai|sito|pagina|dosya|klas[oö]r|dizin|listele|oku|a[cç]|yaz|olu[sş]tur|sil|kald[iı]r|ta[sş][iı]|yeniden adland[iı]r|adland[iı]r|[cç]al[iı][sş]t[iı]r|komut|indir|y[uü]kle|kur|proje|kod|model|ara|bul|kontrol|[cç][iı]kar|kopyala|yap|sunucu|berkas|daftar|tampilkan|baca|buka|tulis|buat|hapus|pindah|ganti nama|jalankan|perintah|unduh|unggah|pasang|instal|proyek|kode|cari|temukan|periksa|ekstrak|salin|lakukan|situs|t[eệ]p|t[aậ]p tin|th[uư] m[uụ]c|danh s[aá]ch|[dđ][oọ]c|m[oở]|vi[eế]t|t[aạ]o|x[oó]a|di chuy[eể]n|[dđ][oổ]i t[eê]n|ch[aạ]y|l[eệ]nh|t[aả]i xu[oố]ng|t[aả]i l[eê]n|c[aà]i [dđ][aặ]t|d[uự] [aá]n|m[aã]|m[oô] h[iì]nh|t[iì]m|ki[eể]m tra|gi[aả]i n[eé]n|sao ch[eé]p|l[aà]m|trang|m[aá]y ch[uủ]|файл|папк|каталог|список|перечисл|покаж|прочит|открой|запис|созда|удал|переме|переимен|запуст|выполн|команд|скача|загруз|установ|проект|модел|поиск|найди|провер|распаку|скопир|сдела|сайт|сервер|plik|katalog|wylistuj|poka[zż]|odczytaj|czytaj|otw[oó]rz|zapisz|utw[oó]rz|usu[nń]|przenie[sś]|zmie[nń] nazw[eę]|uruchom|polecenie|komenda|pobierz|wgraj|zainstaluj|projekt|kod|model|szukaj|znajd[zź]|sprawd[zź]|wypakuj|skopiuj|zr[oó]b|strona|serwer|फ़ाइल|फाइल|फ़ोल्डर|फोल्डर|सूची|सूचीबद|दिखाओ|पढ़|पढ|खोलो|लिखो|लिख|बनाओ|बना|हटाओ|मिटाओ|नाम बदलो|चलाओ|चला|कमांड|आदेश|डाउनलोड|अपलोड|इंस्टॉल|प्रोजेक्ट|कोड|मॉडल|खोज|ढूंढ|जांच|जाँच|निकालो|कॉपी|करो|वेबसाइट|सर्वर|ফাইল|ফোল্ডার|ডিরেক্টরি|তালিকা|দেখাও|দেখ|পড়|খোলো|লেখো|লেখ|তৈরি|বানাও|বানা|মুছো|মুছে|সরাও|নাম বদল|চালাও|চালা|কমান্ড|নির্দেশ|ডাউনলোড|আপলোড|ইনস্টল|প্রজেক্ট|কোড|মডেল|খুঁজ|খোঁজ|যাচাই|বের করো|কপি|করো|ওয়েবসাইট|সার্ভার|ملف|مجلد|دليل|قائمة|اعرض|اقرأ|افتح|اكتب|أنشئ|انشئ|احذف|انقل|أعد تسمية|شغل|أمر|نزل|حمل|رفع|ثبت|مشروع|كود|نموذج|ابحث|تحقق|استخرج|انسخ|افعل|موقع|خادم|فائل|فولڈر|ڈائریکٹری|فہرست|دکھاؤ|دکھائیں|پڑھو|پڑھیں|کھولو|کھولیں|لکھو|لکھیں|بناؤ|بنائیں|ہٹاؤ|حذف|منتقل|نام بدلیں|چلائیں|کمانڈ|حکم|ڈاؤن لوڈ|اپ لوڈ|انسٹال|پروجیکٹ|کوڈ|ماڈل|تلاش|ڈھونڈو|چیک|نکالو|کاپی|کرو|ویب سائٹ|سرور|فایل|پوشه|پوشہ|دایرکتوری|فهرست|لیست|نمایش|نشان|بخوان|باز کن|بنویس|بساز|حذف|پاک|انتقال|تغییر نام|اجرا|دستور|فرمان|دانلود|بارگذاری|نصب|پروژه|کد|مدل|جستجو|پیدا|بررسی|استخراج|کپی|انجام|وب سایت|سایت|سرور|文件|文件夹|目录|列表|列出|显示|读取|打开|写入|创建|新建|删除|移除|移动|重命名|运行|执行|命令|下载|上传|安装|项目|代码|模型|搜索|查找|检查|解压|复制|网站|服务器|ファイル|フォルダ|ディレクトリ|一覧|リスト|表示|読んで|読み|開いて|開く|書いて|書き|作成|作って|削除|消して|移動|名前を変更|実行|コマンド|ダウンロード|アップロード|インストール|プロジェクト|コード|モデル|検索|探して|確認|解凍|コピー|ウェブサイト|サーバー|파일|폴더|디렉터리|목록|나열|보여|읽어|읽기|열어|열기|작성|만들어|생성|삭제|지워|이동|이름 변경|실행|명령|다운로드|업로드|설치|프로젝트|코드|모델|검색|찾아|확인|압축 해제|복사|웹사이트|서버|ไฟล์|โฟลเดอร์|รายการ|แสดง|อ่าน|เปิด|เขียน|สร้าง|ลบ|ย้าย|เปลี่ยนชื่อ|รัน|เรียกใช้|คำสั่ง|ดาวน์โหลด|อัปโหลด|ติดตั้ง|โปรเจกต์|โค้ด|โมเดล|ค้นหา|ตรวจสอบ|แตกไฟล์|คัดลอก|ทำ|เว็บไซต์|เซิร์ฟเวอร์)/i;
+  const AGENT_GREETING_WORDS = ['hi','hello','hey','yo','hola','buenas','bonjour','salut','hallo','ciao','olá','ola','oi','привет','здравствуйте','नमस्ते','नमस्कार','হ্যালো','হাই','নমস্কার','سلام','درود','ہیلو','مرحبا','أهلا','اهلا','你好','您好','こんにちは','こんばんは','안녕','안녕하세요','merhaba','selam','chào','สวัสดี','cześć','siema','thanks','thank','gracias','merci','danke','obrigado','obrigada','спасибо','благодарю','धन्यवाद','শুক্রিয়া','ধন্যবাদ','شكرا','شکرا','متشکرم','谢谢','多谢','ありがとう','감사합니다','고마워','teşekkürler','teşekkür','cảm ơn','ขอบคุณ','dziękuję'];
   function agentNeedsTools(text) {
     const t = String(text || '').trim();
     if (!t) return false;
     if (AGENT_TASK_WORDS.test(t)) return true;
+    const lower = t.toLowerCase();
+    for (let i = 0; i < AGENT_GREETING_WORDS.length; i++) {
+      if (lower.startsWith(AGENT_GREETING_WORDS[i])) return false;
+    }
     // Short greetings and casual questions are answered directly.
-    if (t.length <= 24) return false;
+    if (lower.length <= 24) return false;
     // Longer general questions still don't need tools unless they mention a task.
-    return !/^(what|why|how|who|when|where|which|can you explain|tell me|explain|define)\b/i.test(t);
+    if (/[?？؟]\s*$/.test(t)) return false;
+    return !/^(what|why|how|who|when|where|which|can you explain|tell me|explain|define|what's|whats)\b/i.test(t);
   }
 
   function agentManual() {
@@ -2959,8 +3041,8 @@
     $('#settingsBody').innerHTML = `
       <div class="setting-card">
         <h3>Language</h3>
-        <p>Choose the language for the app interface.</p>
-        <div class="setting-row"><div><label>App language</label><span class="hint">Changes buttons and menus immediately. English is the fallback for anything not translated yet.</span></div>
+        <p>Choose the language for the app, AI replies, Agent mode and Minecraft chat.</p>
+        <div class="setting-row"><div><label>App language</label><span class="hint">Changes the interface, AI replies, Agent mode and Minecraft chat immediately. English is the fallback for anything not translated yet.</span></div>
           <div class="control"><select id="setLanguage">${langOpts}</select></div></div>
       </div>
       <div class="setting-card">
@@ -3028,7 +3110,7 @@
 
       <div class="setting-card">
         <h3>About</h3>
-        <p>VenomStudio 1.1.0 · offline AI coding studio for Android.</p>
+        <p>VenomStudio 1.9.2 · offline AI coding studio for Android.</p>
         <div class="setting-row"><div><label>Privacy</label><span class="hint">No cloud AI. No account. No token limits. Model files stay on your device.</span></div></div>
         <div class="setting-row"><div><label>Reset onboarding</label><span class="hint">Show the setup flow again.</span></div><div class="control"><button class="ghost-btn" id="resetOb">Reset</button></div></div>
       </div>`;
@@ -3362,7 +3444,8 @@
     let sys = 'You are the Minecraft assistant inside VenomStudio, a fully offline app. ' +
       'You help with Minecraft Java and Bedrock: worlds, resource packs, behavior packs, addons, ' +
       'mods, plugins, commands, redstone, farms, servers and modding. ' +
-      'Be practical and specific. Use short lists and fenced code blocks for commands, JSON or code. ' +
+      'Be practical and specific. Use short lists and fenced code blocks only for actual commands, JSON or code; ' +
+      'write greetings and normal explanations as plain text, never wrapped in a code block. ' +
       'Never suggest cloud services, accounts or API keys — everything runs on this phone.';
     const r = S.mc.report;
     if (r && r.ok && r.text) sys += '\n\nSource currently loaded:\n' + String(r.text).slice(0, 6000);
@@ -3436,6 +3519,7 @@
       history.unshift({role:m.role, content:m.content});
     }
     if (!history.length) history.push({role:'user', content:text});
+    appendLanguageReminder(history, true);
     const req = {
       messages: history,
       temp: Number(S.settings.temp ?? 0.7),

@@ -167,6 +167,12 @@ public final class LiteRTClient {
                 try {
                     synchronized (LOCK) {
                         if (engine == null) throw new Exception("LiteRT model is not loaded");
+                        // The app sends full history on every turn and each request creates
+                        // a fresh Conversation; close the previous one so native memory does
+                        // not pile up across long chats.
+                        Conversation oldConv = conv;
+                        conv = null;
+                        if (oldConv != null) { try { oldConv.close(); } catch (Throwable ignored) {} }
                         JSONArray msgs = req.optJSONArray("messages");
                         if (msgs == null) msgs = new JSONArray();
                         String sys = req.optString("systemPrompt", "");
@@ -359,6 +365,7 @@ public final class LiteRTClient {
                         }
                     }
                 } catch (Throwable e) {
+                    activeConv = null;
                     if (cancelled) {
                         st.totalMs = System.currentTimeMillis() - t0;
                         st.cancelled = true;

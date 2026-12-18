@@ -159,8 +159,8 @@
 
   "Language": {vi:"Ngôn ngữ", th:"ภาษา"},
   "App language": {vi:"Ngôn ngữ ứng dụng", th:"ภาษาของแอป"},
-  "Choose the language for the app interface.": {vi:"Chọn ngôn ngữ cho giao diện ứng dụng.", th:"เลือกภาษาสำหรับอินเทอร์เฟซแอป"},
-  "Changes buttons and menus immediately. English is the fallback for anything not translated yet.": {vi:"Thay đổi nút và menu ngay lập tức. Tiếng Anh là dự phòng cho những gì chưa được dịch.", th:"เปลี่ยนปุ่มและเมนูทันที ภาษาอังกฤษจะใช้เป็นค่าสำรองสำหรับสิ่งที่ยังไม่ได้แปล"},
+  "Choose the language for the app, AI replies, Agent mode and Minecraft chat.": {vi:"Chọn ngôn ngữ cho ứng dụng, phản hồi AI, chế độ Tác nhân và trò chuyện Minecraft.", th:"เลือกภาษาสำหรับแอป การตอบกลับของ AI โหมดเอเจนต์ และแชต Minecraft"},
+  "Changes the interface, AI replies, Agent mode and Minecraft chat immediately. English is the fallback for anything not translated yet.": {vi:"Thay đổi giao diện, phản hồi AI, chế độ Tác nhân và trò chuyện Minecraft ngay lập tức. Tiếng Anh là dự phòng cho những gì chưa được dịch.", th:"เปลี่ยนอินเทอร์เฟซ การตอบกลับของ AI โหมดเอเจนต์ และแชต Minecraft ทันที ภาษาอังกฤษจะใช้เป็นค่าสำรองสำหรับสิ่งที่ยังไม่ได้แปล"},
   "Appearance": {vi:"Giao diện", th:"รูปลักษณ์"},
   "Make VenomStudio yours. Background images are stored locally.": {vi:"Tùy biến VenomStudio của bạn. Ảnh nền được lưu cục bộ.", th:"ทำให้ VenomStudio เป็นของคุณ รูปภาพพื้นหลังถูกเก็บไว้ในเครื่อง"},
   "Theme": {vi:"Chủ đề", th:"ธีม"},

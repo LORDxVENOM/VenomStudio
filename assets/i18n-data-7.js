@@ -159,8 +159,8 @@
 
   "Language": {bn:"ভাষা", ur:"زبان"},
   "App language": {bn:"অ্যাপের ভাষা", ur:"ایپ کی زبان"},
-  "Choose the language for the app interface.": {bn:"অ্যাপ ইন্টারফেসের ভাষা বাছুন।", ur:"ایپ انٹرفیس کی زبان منتخب کریں۔"},
-  "Changes buttons and menus immediately. English is the fallback for anything not translated yet.": {bn:"বোতাম ও মেনু সঙ্গে সঙ্গে বদলে দেয়। এখনও অনূদিত নয় এমন কিছুর জন্য ইংরেজি বিকল্প।", ur:"بٹن اور مینو فوراً بدل دیتا ہے۔ ابھی تک ترجمہ نہ ہونے والی چیزوں کے لیے انگریزی متبادل ہے۔"},
+  "Choose the language for the app, AI replies, Agent mode and Minecraft chat.": {bn:"অ্যাপ, AI উত্তরের, এজেন্ট মোড ও Minecraft চ্যাটের ভাষা বাছুন।", ur:"ایپ، AI جوابات، ایجنٹ موڈ اور Minecraft چیٹ کی زبان منتخب کریں۔"},
+  "Changes the interface, AI replies, Agent mode and Minecraft chat immediately. English is the fallback for anything not translated yet.": {bn:"ইন্টারফেস, AI উত্তর, এজেন্ট মোড ও Minecraft চ্যাট সঙ্গে সঙ্গে বদলে দেয়। এখনও অনূদিত নয় এমন কিছুর জন্য ইংরেজি বিকল্প।", ur:"انٹرفیس، AI جوابات، ایجنٹ موڈ اور Minecraft چیٹ فوراً بدل دیتا ہے۔ ابھی تک ترجمہ نہ ہونے والی چیزوں کے لیے انگریزی متبادل ہے۔"},
   "Appearance": {bn:"চেহারা", ur:"ظاہری شکل"},
   "Make VenomStudio yours. Background images are stored locally.": {bn:"VenomStudio-কে আপনার মতো করে নিন। ব্যাকগ্রাউন্ড ছবি স্থানীয়ভাবে সংরক্ষিত হয়।", ur:"VenomStudio کو اپنا بنائیں۔ پس منظر کی تصاویر مقامی طور پر محفوظ ہوتی ہیں۔"},
   "Theme": {bn:"থিম", ur:"تھیم"},

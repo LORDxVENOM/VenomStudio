@@ -143,6 +143,43 @@ public final class Bridge {
     private android.speech.tts.TextToSpeech tts;
     private boolean ttsReady;
     private String pendingSpeak;
+    private java.util.Locale ttsLocale;
+
+    /** Locale for the app's selected UI language (falls back to the system locale). */
+    private java.util.Locale appLocale() {
+        try {
+            String code = Settings.language(c);
+            if (code != null && !code.trim().isEmpty()) {
+                String tag = code.trim();
+                if (tag.equals("zh")) tag = "zh-CN";
+                java.util.Locale loc = java.util.Locale.forLanguageTag(tag);
+                if (loc != null && loc.getLanguage() != null && !loc.getLanguage().isEmpty()) return loc;
+            }
+        } catch (Throwable ignored) {}
+        return java.util.Locale.getDefault();
+    }
+
+    /** Applies a locale to TTS, falling back to the system locale then US English. */
+    private boolean applyTtsLocale(java.util.Locale want) {
+        if (tts == null) return false;
+        java.util.Locale loc = want == null ? java.util.Locale.getDefault() : want;
+        int lang = tts.setLanguage(loc);
+        if (lang == android.speech.tts.TextToSpeech.LANG_MISSING_DATA
+                || lang == android.speech.tts.TextToSpeech.LANG_NOT_SUPPORTED) {
+            loc = java.util.Locale.getDefault();
+            lang = tts.setLanguage(loc);
+            if (lang == android.speech.tts.TextToSpeech.LANG_MISSING_DATA
+                    || lang == android.speech.tts.TextToSpeech.LANG_NOT_SUPPORTED) {
+                loc = java.util.Locale.US;
+                lang = tts.setLanguage(loc);
+            }
+        }
+        if (lang == android.speech.tts.TextToSpeech.LANG_MISSING_DATA
+                || lang == android.speech.tts.TextToSpeech.LANG_NOT_SUPPORTED) return false;
+        pickOfflineVoice(tts, loc);
+        ttsLocale = loc;
+        return true;
+    }
 
     /** Start offline speech-to-text input (user taps the mic button). */
     @JavascriptInterface
@@ -241,7 +278,7 @@ public final class Bridge {
             });
             android.content.Intent i = new android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
             i.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-            String lang = java.util.Locale.getDefault().toLanguageTag();
+            String lang = appLocale().toLanguageTag();
             i.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, lang);
             i.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, lang);
             i.putExtra(android.speech.RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
@@ -296,7 +333,19 @@ public final class Bridge {
         ui.post(new Runnable() {
             @Override public void run() {
                 try {
-                    if (tts != null && ttsReady) { doSpeak(clean); return; }
+                    if (tts != null && ttsReady) {
+                        java.util.Locale want = appLocale();
+                        if (ttsLocale == null || !ttsLocale.getLanguage().equals(want.getLanguage())
+                                || !ttsLocale.getCountry().equals(want.getCountry())) {
+                            if (!applyTtsLocale(want)) {
+                                resetTts();
+                                emit("voiceError", obj("message", "No offline voice is installed for speaking replies. Download a text-to-speech voice in Android Settings."));
+                                return;
+                            }
+                        }
+                        doSpeak(clean);
+                        return;
+                    }
                     pendingSpeak = clean;
                     if (tts == null) {
                         tts = new android.speech.tts.TextToSpeech(c, new android.speech.tts.TextToSpeech.OnInitListener() {
@@ -308,20 +357,11 @@ public final class Bridge {
                                 }
                                 try {
                                     if (tts == null) return;
-                                    java.util.Locale loc = java.util.Locale.getDefault();
-                                    int lang = tts.setLanguage(loc);
-                                    if (lang == android.speech.tts.TextToSpeech.LANG_MISSING_DATA
-                                            || lang == android.speech.tts.TextToSpeech.LANG_NOT_SUPPORTED) {
-                                        loc = java.util.Locale.US;
-                                        lang = tts.setLanguage(loc);
-                                    }
-                                    if (lang == android.speech.tts.TextToSpeech.LANG_MISSING_DATA
-                                            || lang == android.speech.tts.TextToSpeech.LANG_NOT_SUPPORTED) {
+                                    if (!applyTtsLocale(appLocale())) {
                                         resetTts();
                                         emit("voiceError", obj("message", "No offline voice is installed for speaking replies. Download a text-to-speech voice in Android Settings."));
                                         return;
                                     }
-                                    pickOfflineVoice(tts, loc);
                                     tts.setSpeechRate(1.0f);
                                     tts.setOnUtteranceProgressListener(new android.speech.tts.UtteranceProgressListener() {
                                         @Override public void onStart(String utteranceId) {
@@ -375,6 +415,7 @@ public final class Bridge {
 
     private void resetTts() {
         ttsReady = false;
+        ttsLocale = null;
         pendingSpeak = null;
         android.speech.tts.TextToSpeech old = tts;
         tts = null;
@@ -445,7 +486,7 @@ public final class Bridge {
             s.put("device", deviceJson());
             s.put("downloads", Downloader.list());
             s.put("hasBackground", hasBg);
-            s.put("version", "1.3.2");
+            s.put("version", "1.9.2");
             String bg = bgDataCache;
             s.put("backgroundData", hasBg && bg != null ? bg : "");
         } catch (Exception ignored) {}
@@ -493,7 +534,7 @@ public final class Bridge {
             s.put("freeText", ModelStore.human(ModelStore.freeBytes(c)));
             s.put("device", deviceJson());
             s.put("rustCore", RustCore.versionOrOff());
-            s.put("version", "1.3.2");
+            s.put("version", "1.9.2");
         } catch (Exception ignored) {}
         return s.toString();
     }

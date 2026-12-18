@@ -159,8 +159,8 @@
 
   "Language": {it:"Lingua", tr:"Dil"},
   "App language": {it:"Lingua dell'app", tr:"Uygulama dili"},
-  "Choose the language for the app interface.": {it:"Scegli la lingua dell'interfaccia dell'app.", tr:"Uygulama arayüzü için dili seçin."},
-  "Changes buttons and menus immediately. English is the fallback for anything not translated yet.": {it:"Cambia subito pulsanti e menu. L'inglese è il fallback per ciò che non è ancora tradotto.", tr:"Düğmeleri ve menüleri hemen değiştirir. Henüz çevrilmemiş öğeler için İngilizce yedek olarak kullanılır."},
+  "Choose the language for the app, AI replies, Agent mode and Minecraft chat.": {it:"Scegli la lingua dell'app, delle risposte IA, della modalità Agente e della chat Minecraft.", tr:"Uygulama, yapay zeka yanıtları, Ajan modu ve Minecraft sohbeti için dili seçin."},
+  "Changes the interface, AI replies, Agent mode and Minecraft chat immediately. English is the fallback for anything not translated yet.": {it:"Cambia subito interfaccia, risposte IA, modalità Agente e chat Minecraft. L'inglese è il fallback per ciò che non è ancora tradotto.", tr:"Arayüzü, yapay zeka yanıtlarını, Ajan modunu ve Minecraft sohbetini hemen değiştirir. Henüz çevrilmemiş öğeler için İngilizce yedek olarak kullanılır."},
   "Appearance": {it:"Aspetto", tr:"Görünüm"},
   "Make VenomStudio yours. Background images are stored locally.": {it:"Personalizza VenomStudio. Le immagini di sfondo vengono salvate localmente.", tr:"VenomStudio'yu kendinize özelleştirin. Arka plan görselleri yerel olarak saklanır."},
   "Theme": {it:"Tema", tr:"Tema"},

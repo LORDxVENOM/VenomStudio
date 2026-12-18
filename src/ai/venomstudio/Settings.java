@@ -165,6 +165,18 @@ public final class Settings {
         } catch (Exception ignored) {}
     }
 
+    /** Selected app language code (empty if not saved yet). */
+    public static String language(Context c) {
+        try {
+            String raw = prefs(c).getString(KEY_SETTINGS, null);
+            if (raw != null) {
+                String lang = new JSONObject(raw).optString("language", "").trim();
+                if (!lang.isEmpty()) return lang;
+            }
+        } catch (Exception ignored) {}
+        return "";
+    }
+
     public static void patch(Context c, String key, Object value) {
         JSONObject o = load(c);
         try { o.put(key, value); } catch (Exception ignored) {}

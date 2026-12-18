@@ -12,7 +12,8 @@ no token limits: everything runs on your phone.
 - **Chat** — GGUF and LiteRT-LM models, image attachments with vision
   models (SmolVLM-500M / Qwen2.5-VL-3B with their mmproj projector),
   offline voice input (on-device speech recognition) and read-aloud
-  replies (offline TTS), file attachments, personas, skills/plugins
+  replies (offline TTS), both using the selected app language, file
+  attachments, personas, skills/plugins
 - **20 UI languages** — English, Español, Português, Français, Deutsch,
   हिन्दी, العربية (RTL), Bahasa Indonesia, Русский, 简体中文, 日本語, 한국어,
   Italiano, Türkçe, Tiếng Việt, ไทย, বাংলা, اردو (RTL), فارسی (RTL), Polski;
