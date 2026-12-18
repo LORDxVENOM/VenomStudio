@@ -20,7 +20,9 @@ no token limits: everything runs on your phone.
   AI replies also follow the selected language (chat, agent and Minecraft chat)
 - **Agent mode** — the local model uses tools (`shell`, `listDir`,
   `readFile`, `writeFile`, `download`) with a confirmation popup before
-  shell/write/download actions, max 10 steps
+  shell/write/download actions, max 10 steps; greetings and casual chat
+  answer directly without tools, and the agent won't inspect model files
+  unless asked
 - **Image Studio** — single-file diffusion GGUFs (SD 1.5/2.x/SDXL…),
   Vulkan/OpenCL acceleration, "Recommended for this device"
 - **Models** — built-in catalog, Hugging Face search, paste-a-link and

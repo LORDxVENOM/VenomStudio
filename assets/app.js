@@ -2144,7 +2144,10 @@
     // Cap persona/user instructions and optional open-file context.
     const baseCap = Math.max(180, Math.floor(promptBudget * 0.18));
     sys = clipTokens(sys, baseCap);
-    if (S.agent.on) sys += '\n\n' + agentManual();
+    if (S.agent.on) {
+      if (agentNeedsTools(userText)) sys += '\n\n' + agentManual();
+      else sys += '\n\nThis message is a greeting or casual question. Answer it directly in plain text. Do NOT call any tools.';
+    }
     const langRule = replyLanguageDirective();
     if (langRule) sys += '\n\n' + langRule;
     const tab = activeTab();
@@ -2259,6 +2262,19 @@
     renderAgentToggle();
     toast(S.agent.on ? 'Agent mode ON — the model can use files, shell and downloads' : 'Agent mode OFF');
   }
+  // Agent mode should only use tools for real tasks. Greetings and casual
+  // chat must get a normal answer instead of a file/shell loop.
+  const AGENT_TASK_WORDS = /(file|folder|dir|list|read|open|write|edit|create|delete|remove|move|rename|run|execute|shell|terminal|command|download|upload|install|git|commit|push|pull|build|compile|test|debug|fix|code|script|project|workspace|model|models|gguf|litert|search|find|scan|inspect|zip|extract|copy|make|app|website|server|mod|plugin|pack|world|minecraft)/i;
+  function agentNeedsTools(text) {
+    const t = String(text || '').trim();
+    if (!t) return false;
+    if (AGENT_TASK_WORDS.test(t)) return true;
+    // Short greetings and casual questions are answered directly.
+    if (t.length <= 24) return false;
+    // Longer general questions still don't need tools unless they mention a task.
+    return !/^(what|why|how|who|when|where|which|can you explain|tell me|explain|define)\b/i.test(t);
+  }
+
   function agentManual() {
     const ws = S.settings.workspace || '/storage/emulated/0/VenomStudio';
     const term = S.linux.mode === 'linux'
@@ -2266,11 +2282,14 @@
       : 'Android shell (/system/bin/sh only; for pkg/curl/python the user must switch the Terminal tab to Linux mode first)';
     return 'YOU ARE THE VENOMSTUDIO AGENT: a coding assistant running OFFLINE on the user\'s phone, with tools.\n'
       + 'RULES:\n'
+      + '- Use a tool ONLY when the user asks you to inspect, read, write, run or download something. For greetings, thanks, casual chat or questions you can answer from knowledge, reply directly with NO tool block.\n'
+      + '- Never inspect or read model files (.gguf, .litertlm), the models folder, or your own configuration unless the user explicitly asks about them.\n'
       + '- Reply with AT MOST ONE tool call. Format it EXACTLY as one fenced block:\n'
       + '```tool\n{"tool":"shell","command":"ls -la","cwd":"' + ws + '"}\n```\n'
       + '- Tools: shell{command,cwd?} | listDir{path} | readFile{path} | writeFile{path,content} | download{url,name,kind?}\n'
       + '- In Termux mode cwd is ignored (commands start in the Termux home folder): prefix with cd <folder> && <command>, e.g. "cd /storage/emulated/0/VenomStudio && ls".\n'
       + '- After each tool result, continue the task OR finish with a plain-text answer and NO tool block.\n'
+      + '- If a tool returns "File not found" or another error, do NOT retry the same path. Try a different path at most once, then explain the problem and ask the user.\n'
       + '- Keep all files inside the workspace unless the user says otherwise.\n'
       + '- NEVER delete the user\'s model files or chats.\n'
       + '- Be brief. One clear step at a time.\n'
