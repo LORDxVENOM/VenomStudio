@@ -15,7 +15,17 @@
     { code: 'ar', label: 'العربية', rtl: true },
     { code: 'id', label: 'Bahasa Indonesia' },
     { code: 'ru', label: 'Русский' },
-    { code: 'zh', label: '简体中文' }
+    { code: 'zh', label: '简体中文' },
+    { code: 'ja', label: '日本語' },
+    { code: 'ko', label: '한국어' },
+    { code: 'it', label: 'Italiano' },
+    { code: 'tr', label: 'Türkçe' },
+    { code: 'vi', label: 'Tiếng Việt' },
+    { code: 'th', label: 'ไทย' },
+    { code: 'bn', label: 'বাংলা' },
+    { code: 'ur', label: 'اردو', rtl: true },
+    { code: 'fa', label: 'فارسی', rtl: true },
+    { code: 'pl', label: 'Polski' }
   ];
   const CODES = LANGS.map(l => l.code);
   const RTL = new Set(LANGS.filter(l => l.rtl).map(l => l.code));
