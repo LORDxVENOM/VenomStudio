@@ -57,7 +57,7 @@
     termTabs:[{id:'t1',name:'Terminal 1',out:'VenomStudio terminal\n',cwd:''}], activeTerm:'t1',
     linux:{installed:false, mode:'android', busy:false},
     agent:{on:false, running:false, stopped:false, steps:0}, _agentPending:{},
-    wifey:{draftName:'', look:'0', overlayOk:false},
+    wifey:{draftName:'', look:'0', size:100, image:'', overlayOk:false},
     voice:{listening:false, base:''},
     git:{}, addMenu:false, pickedModel:null, engine:{installed:false}
   };
@@ -3059,8 +3059,9 @@
   function wifeyLook(id) {
     return WIFEY_LOOKS.find(l => l.id === String(id)) || WIFEY_LOOKS[0];
   }
-  function wifeyAvatar(lookId) {
+  function wifeyAvatar(lookId, imagePath) {
     const l = wifeyLook(lookId);
+    if (imagePath) return `<img class="wifey-avatar-img" src="file://${esc(imagePath)}" alt="" aria-hidden="true">`;
     return `<svg viewBox="0 0 80 92" aria-hidden="true">
       <ellipse cx="40" cy="85" rx="22" ry="5" fill="rgba(0,0,0,.22)"/>
       <path d="M14 82V36c0-13 11-24 26-24s26 11 26 24v46l-6.5-4-6.5 4-6.5-4-6.5 4-6.5-4-6.5 4-6.5-4-6.5 4Z" fill="${l.body}" stroke="${l.line}" stroke-width="2.2" stroke-linejoin="round"/>
@@ -3120,8 +3121,13 @@
           <input id="wifeyName" type="text" maxlength="24" placeholder="e.g. Lily" spellcheck="false" value="${esc(S.wifey.draftName || '')}">
           <label class="field-label">Look</label>
           <div class="wifey-looks" id="wifeyLooks">
-            ${WIFEY_LOOKS.map(l => `<button class="wifey-look ${l.id === look ? 'active' : ''}" data-look="${l.id}" style="--w-accent:${l.accent}">${wifeyAvatar(l.id)}</button>`).join('')}
+            ${WIFEY_LOOKS.map(l => `<button class="wifey-look ${l.id === look && !S.wifey.image ? 'active' : ''}" data-look="${l.id}" style="--w-accent:${l.accent}">${wifeyAvatar(l.id)}</button>`).join('')}
+            <button class="wifey-look wifey-photo-btn ${S.wifey.image ? 'active' : ''}" id="wifeyPickPhoto" type="button">${S.wifey.image ? `<img class="wifey-avatar-img" src="file://${esc(S.wifey.image)}" alt="">` : '<span><svg class="ico"><use href="#i-image"/></svg>Use photo</span>'}</button>
           </div>
+          <span class="hint">${S.wifey.image ? 'Your own Wifey photo is selected.' : 'Or pick an image from your device to create your own Wifey.'}</span>
+          ${S.wifey.image ? '<button class="ghost-btn" id="wifeyRemovePhoto" type="button" style="align-self:flex-start">Remove photo</button>' : ''}
+          <label class="field-label" for="wifeySize">Size</label>
+          <div class="wifey-size-row"><input id="wifeySize" type="range" min="60" max="200" step="10" value="${Number(S.wifey.size||100)}"><span id="wifeySizeVal" class="tiny">${Number(S.wifey.size||100)}%</span></div>
           <button class="primary-btn" id="wifeyCreate"><svg class="ico"><use href="#i-plus"/></svg> Create Wifey</button>
         </div>
       </div>
@@ -3138,12 +3144,13 @@
       ${list.length ? `<div class="wifey-grid">${list.map(w => `
         <div class="wifey-card ${w.shown ? 'onscreen' : ''}" data-id="${esc(w.id)}">
           <div class="wifey-card-top">
-            <div class="wifey-face">${wifeyAvatar(w.look)}</div>
+            <div class="wifey-face ${w.image ? 'has-photo' : ''}">${wifeyAvatar(w.look, w.image)}</div>
             <div class="wifey-meta">
               <strong>${esc(w.name)}</strong>
-              <span class="wifey-status">${w.shown ? 'On screen' : 'Hidden'}</span>
+              <span class="wifey-status">${w.shown ? 'On screen' : 'Hidden'} · ${Number(w.size||100)}%</span>
             </div>
           </div>
+          <div class="wifey-size-row"><span class="tiny">Size</span><input type="range" min="60" max="200" step="10" value="${Number(w.size||100)}" data-wifey-size="${esc(w.id)}"><span class="tiny" data-wifey-size-val="${esc(w.id)}">${Number(w.size||100)}%</span></div>
           <div class="wifey-card-actions">
             <button class="mini-btn" data-wifey-talk="${esc(w.id)}" title="Talk with her"><svg class="ico"><use href="#i-chat"/></svg> Talk</button>
             <button class="mini-btn" data-wifey-toggle="${esc(w.id)}">${w.shown ? 'Hide' : 'Show'}</button>
@@ -3158,7 +3165,13 @@
 
     const nameInp = $('#wifeyName');
     if (nameInp) nameInp.oninput = () => { S.wifey.draftName = nameInp.value; };
-    $$('#wifeyLooks .wifey-look').forEach(b => { b.onclick = () => { S.wifey.look = b.dataset.look; renderWifey(); }; });
+    $$('#wifeyLooks .wifey-look[data-look]').forEach(b => { b.onclick = () => { S.wifey.look = b.dataset.look; S.wifey.image = ''; renderWifey(); }; });
+    const pickPhoto = $('#wifeyPickPhoto');
+    if (pickPhoto) pickPhoto.onclick = () => { call('pickWifeyImage'); };
+    const removePhoto = $('#wifeyRemovePhoto');
+    if (removePhoto) removePhoto.onclick = () => { S.wifey.image = ''; renderWifey(); };
+    const sizeInp = $('#wifeySize');
+    if (sizeInp) sizeInp.oninput = () => { S.wifey.size = Number(sizeInp.value)||100; const v=$('#wifeySizeVal'); if(v) v.textContent = S.wifey.size + '%'; };
     const createBtn = $('#wifeyCreate');
     if (createBtn) createBtn.onclick = createWifey;
     const permBtn = $('#wifeyPermBtn');
@@ -3168,6 +3181,14 @@
     $$('#wifeyBody [data-wifey-talk]').forEach(b => { b.onclick = () => talkToWifey(b.dataset.wifeyTalk); });
     $$('#wifeyBody [data-wifey-toggle]').forEach(b => { b.onclick = () => toggleWifeyShown(b.dataset.wifeyToggle); });
     $$('#wifeyBody [data-wifey-del]').forEach(b => { b.onclick = () => deleteWifey(b.dataset.wifeyDel); });
+    $$('#wifeyBody [data-wifey-size]').forEach(r => {
+      r.oninput = () => { const v = $('#wifeyBody [data-wifey-size-val="' + r.dataset.wifeySize + '"]'); if (v) v.textContent = r.value + '%'; };
+      r.onchange = () => {
+        const id = r.dataset.wifeySize, size = Number(r.value)||100;
+        persistWifeyes(getWifeyes().map(w => w.id === id ? Object.assign({}, w, { size }) : w));
+        renderWifey();
+      };
+    });
   }
   function createWifey() {
     const inp = $('#wifeyName');
@@ -3175,9 +3196,12 @@
     const name = raw || 'Wifey';
     const look = String(S.wifey.look || '0');
     const list = getWifeyes();
-    list.push({ id: uid(), name, look, shown: true });
+    const size = Math.max(60, Math.min(200, Number(S.wifey.size)||100));
+    list.push({ id: uid(), name, look, size, image: String(S.wifey.image || ''), shown: true });
     S.wifey.draftName = '';
     S.wifey.look = '0';
+    S.wifey.size = 100;
+    S.wifey.image = '';
     const overlayOk = !!jcall('hasOverlayPermission');
     persistWifeyes(list);
     toast(overlayOk
@@ -3829,6 +3853,10 @@
       switch (t) {
         case 'ttsVoices':
           if (S._voiceFill) { const f = S._voiceFill; S._voiceFill = null; f(Array.isArray(e.voices) ? e.voices : []); }
+          break;
+        case 'wifeyImagePicked':
+          S.wifey.image = e.path || '';
+          if (S.screen === 'wifey') renderWifey();
           break;
         case 'chatAttachment':
           if (S.mcAttachFromFile) {

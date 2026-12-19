@@ -56,6 +56,7 @@ public final class Bridge {
     public static final int REQ_FILE = 204;
     public static final int REQ_TAKE_PHOTO = 205;
     public static final int REQ_CHAT_IMAGE = 206;
+    public static final int REQ_WIFEY_IMAGE = 207;
     public static final int REQ_CHAT_DOC = 207;
     public static final int REQ_MC_FOLDER = 208;
     public static final int REQ_MC_ZIP = 209;
@@ -1008,6 +1009,25 @@ public final class Bridge {
                     }
                 }
             });
+        } else if (requestCode == REQ_WIFEY_IMAGE) {
+            if (data == null || data.getData() == null) return;
+            final Uri uri = data.getData();
+            pool.execute(new Runnable() {
+                @Override public void run() {
+                    try {
+                        Bitmap bmp = decodeScaled(uri, 720);
+                        if (bmp == null) throw new Exception("Could not decode image");
+                        File dir = new File(c.getFilesDir(), "wifey_img");
+                        if (!dir.exists()) dir.mkdirs();
+                        File out = new File(dir, "wifey_" + System.currentTimeMillis() + ".jpg");
+                        FileOutputStream fo = new FileOutputStream(out);
+                        bmp.compress(Bitmap.CompressFormat.JPEG, 92, fo);
+                        fo.close();
+                        bmp.recycle();
+                        emit("wifeyImagePicked", obj("path", out.getAbsolutePath()));
+                    } catch (Exception e) { emit("toast", obj("message", "Could not open image")); }
+                }
+            });
         } else if (requestCode == REQ_CHAT_IMAGE) {
             if (data == null || data.getData() == null) return;
             final Uri uri = data.getData();
@@ -1155,6 +1175,21 @@ public final class Bridge {
                     i.addCategory(Intent.CATEGORY_OPENABLE);
                     i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                     activity.startActivityForResult(i, REQ_CHAT_IMAGE);
+                } catch (Exception e) { emit("toast", obj("message", "No gallery available")); }
+            }
+        });
+    }
+
+    @JavascriptInterface
+    public void pickWifeyImage() {
+        ui.post(new Runnable() {
+            @Override public void run() {
+                try {
+                    Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+                    i.setType("image/*");
+                    i.addCategory(Intent.CATEGORY_OPENABLE);
+                    i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    activity.startActivityForResult(i, REQ_WIFEY_IMAGE);
                 } catch (Exception e) { emit("toast", obj("message", "No gallery available")); }
             }
         });

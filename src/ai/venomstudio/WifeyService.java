@@ -9,11 +9,18 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.BitmapShader;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.LinearGradient;
+import android.graphics.Matrix;
 import android.graphics.PixelFormat;
+import android.graphics.RadialGradient;
+import android.graphics.Shader;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Typeface;
@@ -76,7 +83,8 @@ public final class WifeyService extends Service {
     private WindowManager wm;
 
     private static final class Pet {
-        String id, name, look;
+        String id, name, look, image;
+        int size;
         PetView view;
         WindowManager.LayoutParams lp;
     }
@@ -298,23 +306,35 @@ public final class WifeyService extends Service {
             String name = w.optString("name", "Wifey");
             if (name.trim().isEmpty()) name = "Wifey";
             String look = w.optString("look", "0");
+            String image = w.optString("image", "");
+            int size = w.optInt("size", 100);
+            if (size < 60) size = 60;
+            if (size > 200) size = 200;
             Pet existing = pets.get(id);
             if (existing != null) {
-                boolean changed = !name.equals(existing.name) || !look.equals(existing.look);
-                existing.name = name; existing.look = look;
-                if (existing.view != null) { existing.view.setWifey(name, look); existing.view.invalidate(); }
-                if (existing.view != null) {
+                boolean changed = !name.equals(existing.name) || !look.equals(existing.look)
+                        || !image.equals(existing.image) || size != existing.size;
+                existing.name = name; existing.look = look; existing.image = image; existing.size = size;
+                if (existing.view != null && changed) {
+                    existing.view.setWifey(name, look, image, size);
+                    int[] dims = petDims(size);
+                    existing.lp.width = dims[0];
+                    existing.lp.height = dims[1];
                     try {
                         SharedPreferences pos = getSharedPreferences(PREF_POS, MODE_PRIVATE);
                         existing.lp.x = pos.getInt("x_" + id, existing.lp.x);
                         existing.lp.y = pos.getInt("y_" + id, existing.lp.y);
+                        int sw2 = getResources().getDisplayMetrics().widthPixels;
+                        int sh2 = getResources().getDisplayMetrics().heightPixels;
+                        existing.lp.x = Math.max(-dp(40), Math.min(sw2 - dp(20), existing.lp.x));
+                        existing.lp.y = Math.max(-dp(20), Math.min(sh2 - dp(30), existing.lp.y));
+                        wm.updateViewLayout(existing.view, existing.lp);
                     } catch (Throwable ignored) {}
                 }
-                if (changed && existing.view != null) existing.view.invalidate();
                 idx++;
                 continue;
             }
-            addPet(id, name, look, idx);
+            addPet(id, name, look, image, size, idx);
             idx++;
         }
         // Update notification text.
@@ -329,14 +349,20 @@ public final class WifeyService extends Service {
         }
     }
 
-    private void addPet(final String id, final String name, final String look, int idx) {
+    private int[] petDims(int size) {
+        float f = Math.max(60, Math.min(200, size)) / 100f;
+        return new int[]{Math.round(dp(92) * f), Math.round(dp(114) * f)};
+    }
+
+    private void addPet(final String id, final String name, final String look, final String image, final int size, int idx) {
         if (wm == null) return;
         final Pet p = new Pet();
-        p.id = id; p.name = name; p.look = look;
-        final PetView pv = new PetView(this, name, look);
+        p.id = id; p.name = name; p.look = look; p.image = image; p.size = size;
+        final PetView pv = new PetView(this, name, look, image, size);
         p.view = pv;
+        int[] dims = petDims(size);
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-                dp(92), dp(100),
+                dims[0], dims[1],
                 overlayType(),
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                 PixelFormat.TRANSLUCENT);
@@ -344,8 +370,8 @@ public final class WifeyService extends Service {
         SharedPreferences pos = getSharedPreferences(PREF_POS, MODE_PRIVATE);
         int sw = getResources().getDisplayMetrics().widthPixels;
         int sh = getResources().getDisplayMetrics().heightPixels;
-        lp.x = pos.getInt("x_" + id, Math.max(dp(4), sw - dp(104)));
-        lp.y = pos.getInt("y_" + id, Math.max(dp(80), sh / 4 + idx * dp(104)));
+        lp.x = pos.getInt("x_" + id, Math.max(dp(4), sw - dims[0] - dp(12)));
+        lp.y = pos.getInt("y_" + id, Math.max(dp(80), sh / 4 + idx * dims[1]));
         p.lp = lp;
         pv.setOnTouchListener(new View.OnTouchListener() {
             float downX, downY;
@@ -1375,28 +1401,45 @@ public final class WifeyService extends Service {
     private static final class PetView extends View {
         private String wifeyName;
         private String look = "0";
-        private boolean pressed;
+        private String imagePath = "";
+        private int petSize = 100;
+        private Bitmap photo;
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint imgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint txtPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Handler h = new Handler(Looper.getMainLooper());
         private boolean animating = true;
+        private boolean pressed;
+        private float pressAnim = 1f;
         private final Runnable tick = new Runnable() {
             @Override public void run() {
+                if (pressed) pressAnim += (0.90f - pressAnim) * 0.35f;
+                else pressAnim += (1f - pressAnim) * 0.22f;
                 invalidate();
-                if (animating) h.postDelayed(this, 60);
+                if (animating) h.postDelayed(this, 33);
             }
         };
 
-        PetView(Context c, String name, String look) {
+        PetView(Context c, String name, String look, String image, int size) {
             super(c);
-            this.wifeyName = name == null ? "Wifey" : name;
-            this.look = look == null ? "0" : look;
             setLayerType(View.LAYER_TYPE_SOFTWARE, null);
-            h.postDelayed(tick, 60);
+            setWifey(name, look, image, size);
+            h.postDelayed(tick, 33);
         }
 
-        void setWifey(String name, String look) {
+        void setWifey(String name, String look, String image, int size) {
             this.wifeyName = name == null ? "Wifey" : name;
             this.look = look == null ? "0" : look;
+            this.petSize = size;
+            String img = image == null ? "" : image;
+            if (!img.equals(this.imagePath)) {
+                this.imagePath = img;
+                if (photo != null) { try { photo.recycle(); } catch (Throwable ignored) {} photo = null; }
+                if (!img.isEmpty()) {
+                    try { photo = BitmapFactory.decodeFile(img); } catch (Throwable ignored) { photo = null; }
+                }
+            }
+            invalidate();
         }
 
         void setPressedState(boolean v) { pressed = v; invalidate(); }
@@ -1404,18 +1447,27 @@ public final class WifeyService extends Service {
         @Override protected void onDetachedFromWindow() {
             super.onDetachedFromWindow();
             animating = false; h.removeCallbacks(tick);
+            if (photo != null) { try { photo.recycle(); } catch (Throwable ignored) {} photo = null; }
         }
 
         private int color(String hex) { try { return Color.parseColor(hex); } catch (Throwable e) { return Color.WHITE; } }
+        private static int mix(int a, int b, float f) {
+            f = Math.max(0f, Math.min(1f, f));
+            int ar = (a >> 16) & 255, ag = (a >> 8) & 255, ab = a & 255;
+            int br = (b >> 16) & 255, bg = (b >> 8) & 255, bb = b & 255;
+            return Color.rgb((int) (ar + (br - ar) * f), (int) (ag + (bg - ag) * f), (int) (ab + (bb - ab) * f));
+        }
 
         @Override protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
             float w = getWidth(), hgt = getHeight();
             float dp = getResources().getDisplayMetrics().density;
             float t = System.currentTimeMillis();
-            float bob = (float) Math.sin(t / 480.0) * 2.2f * dp;
+            float bob = (float) Math.sin(t / 520.0) * 2.8f * dp;
+            float sway = (float) Math.sin(t / 900.0) * 2.4f;
+            float breath = (float) Math.sin(t / 380.0);
             boolean blink = (t % 4300) < 140;
-            float scale = pressed ? 0.93f : 1f;
+            float sf = Math.min(1.25f, Math.max(0.72f, w / (92f * dp)));
 
             int bodyC = color("#FFF7FB"), lineC = color("#E8CFE0"), accentC = color("#FF5C8A"),
                     eyeC = color("#2B1B2D"), blushC = color("#FF9FBF");
@@ -1428,15 +1480,142 @@ public final class WifeyService extends Service {
                 default: break;
             }
 
-            canvas.save();
-            canvas.scale(scale, scale, w / 2f, hgt / 2f);
+            float cx = w / 2f;
+            float baseY = hgt * 0.82f;
+            float scale = pressAnim;
 
-            // soft shadow
+            // 3D ground shadow (flattens and fades as the pet floats up)
+            float lift = Math.max(0f, -bob) + 6f * dp;
+            float shW = w * (0.34f - lift / (hgt * 3.2f));
             p.setStyle(Paint.Style.FILL);
-            p.setColor(0x44000000);
-            canvas.drawOval(new RectF(w * 0.20f, hgt * 0.81f + bob, w * 0.80f, hgt * 0.89f + bob), p);
+            p.setShader(new RadialGradient(cx, hgt * 0.845f, Math.max(w * 0.16f, shW * 1.5f),
+                    new int[]{0x66000000, 0x30000000, 0x00000000}, new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
+            canvas.drawOval(new RectF(cx - shW * 1.5f, hgt * 0.815f, cx + shW * 1.5f, hgt * 0.885f), p);
+            p.setShader(null);
 
-            float L = w * 0.15f, R = w * 0.85f, T = hgt * 0.10f + bob, B = hgt * 0.79f + bob;
+            canvas.save();
+            canvas.translate(0, bob);
+            canvas.rotate(sway, cx, baseY);
+            canvas.scale(scale, scale, cx, baseY);
+
+            if (photo != null) {
+                drawPhoto(canvas, w, hgt, dp, t, breath, accentC, lineC);
+            } else {
+                drawBlob(canvas, w, hgt, dp, t, breath, blink, bodyC, lineC, accentC, eyeC, blushC);
+            }
+            canvas.restore();
+
+            // floating sparkles / hearts
+            drawSparkles(canvas, w, hgt, dp, t, accentC);
+
+            // name label under the pet
+            String label = wifeyName == null ? "Wifey" : wifeyName.trim();
+            if (label.isEmpty()) label = "Wifey";
+            if (label.length() > 12) label = label.substring(0, 11) + "…";
+            txtPaint.setTypeface(Typeface.DEFAULT_BOLD);
+            txtPaint.setTextAlign(Paint.Align.CENTER);
+            txtPaint.setTextSize(9.5f * getResources().getDisplayMetrics().scaledDensity * sf);
+            txtPaint.setStyle(Paint.Style.STROKE);
+            txtPaint.setStrokeWidth(2.8f * dp * sf);
+            txtPaint.setColor(0xDD1A1420);
+            float ty = hgt * 0.975f;
+            canvas.drawText(label, w / 2f, ty, txtPaint);
+            txtPaint.setStyle(Paint.Style.FILL);
+            txtPaint.setColor(0xFFFFFFFF);
+            canvas.drawText(label, w / 2f, ty, txtPaint);
+        }
+
+        private void drawSparkles(Canvas canvas, float w, float hgt, float dp, float t, int accentC) {
+            float cyc = (t % 3600) / 3600f;
+            float a = (float) Math.sin(cyc * Math.PI);
+            float ox = (float) Math.sin(t / 700.0) * w * 0.08f;
+            float px = w * 0.82f + ox, py = hgt * 0.10f - cyc * hgt * 0.04f + (float) Math.sin(t / 600.0) * 2f * dp;
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(accentC); p.setAlpha((int) (170 * a));
+            float r = 3.2f * dp;
+            Path heart = new Path();
+            heart.moveTo(px, py + r);
+            heart.cubicTo(px - r * 1.7f, py - r * 0.4f, px - r * 0.7f, py - r * 1.6f, px, py - r * 0.5f);
+            heart.cubicTo(px + r * 0.7f, py - r * 1.6f, px + r * 1.7f, py - r * 0.4f, px, py + r);
+            heart.close();
+            canvas.drawPath(heart, p);
+            p.setAlpha(255);
+
+            float s2 = 0.5f + 0.5f * (float) Math.sin(t / 300.0);
+            float sx = w * 0.14f + (float) Math.cos(t / 850.0) * w * 0.03f, sy = hgt * 0.26f;
+            p.setColor(0xFFFFFFFF); p.setAlpha((int) (140 * s2 + 50));
+            canvas.drawCircle(sx, sy, 1.7f * dp, p);
+            canvas.drawCircle(sx, sy, 3.2f * dp + s2 * 1.2f * dp, new Paint(Paint.ANTI_ALIAS_FLAG) {{ setStyle(Paint.Style.STROKE); setStrokeWidth(1f * dp); setColor(0xFFFFFFFF); setAlpha((int) (70 * s2)); }});
+            p.setAlpha(255);
+        }
+
+        private void drawPhoto(Canvas canvas, float w, float hgt, float dp, float t, float breath, int accentC, int lineC) {
+            float left = w * 0.13f, right = w * 0.87f, top = hgt * 0.07f, bottom = hgt * 0.76f;
+            float rad = w * 0.22f;
+            RectF box = new RectF(left, top, right, bottom);
+            // glowing 3D frame
+            p.setStyle(Paint.Style.FILL);
+            p.setShader(new LinearGradient(left, top, right, bottom,
+                    new int[]{mix(accentC, Color.WHITE, 0.45f), accentC, mix(accentC, Color.BLACK, 0.35f)},
+                    new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
+            canvas.drawRoundRect(new RectF(left - dp * 3.2f, top - dp * 3.2f, right + dp * 3.2f, bottom + dp * 3.2f), rad + dp * 3f, rad + dp * 3f, p);
+            p.setShader(null);
+
+            // photo clipped into rounded 3D tile with breathing squash/stretch
+            canvas.save();
+            canvas.scale(1f - 0.012f * breath, 1f + 0.025f * breath, w / 2f, bottom);
+            Path clip = new Path();
+            clip.addRoundRect(box, rad, rad, Path.Direction.CW);
+            canvas.clipPath(clip);
+            imgPaint.setShader(null);
+            imgPaint.setFilterBitmap(true);
+            try {
+                BitmapShader sh = new BitmapShader(photo, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+                float bw = photo.getWidth(), bh = photo.getHeight();
+                float s = Math.max(box.width() / bw, box.height() / bh);
+                Matrix m = new Matrix();
+                m.setScale(s, s);
+                m.postTranslate(box.centerX() - bw * s / 2f, box.centerY() - bh * s / 2f);
+                sh.setLocalMatrix(m);
+                imgPaint.setShader(sh);
+                canvas.drawRect(box, imgPaint);
+                imgPaint.setShader(null);
+            } catch (Throwable ignored) {}
+            // glossy 3D glass highlight
+            p.setStyle(Paint.Style.FILL);
+            p.setShader(new LinearGradient(left, top, left + box.width() * 0.7f, top + box.height() * 0.62f,
+                    new int[]{0x55FFFFFF, 0x18FFFFFF, 0x00FFFFFF}, new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
+            canvas.drawOval(new RectF(left + box.width() * 0.04f, top + box.height() * 0.03f, left + box.width() * 0.78f, top + box.height() * 0.46f), p);
+            p.setShader(null);
+            // rim shadow
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(dp * 1.2f);
+            p.setColor(0x55000000);
+            canvas.drawRoundRect(box, rad, rad, p);
+            p.setStyle(Paint.Style.FILL);
+            canvas.restore();
+
+            // endearing tiny bow / heart badge on top corner
+            float bx = right - w * 0.02f, by = top + hgt * 0.02f;
+            p.setColor(accentC);
+            Path heart = new Path();
+            float r = 4.2f * dp * Math.max(0.75f, w / (92f * dp));
+            heart.moveTo(bx, by + r);
+            heart.cubicTo(bx - r * 1.7f, by - r * 0.4f, bx - r * 0.7f, by - r * 1.6f, bx, by - r * 0.5f);
+            heart.cubicTo(bx + r * 0.7f, by - r * 1.6f, bx + r * 1.7f, by - r * 0.4f, bx, by + r);
+            heart.close();
+            canvas.drawPath(heart, p);
+            p.setColor(0x99FFFFFF);
+            canvas.drawCircle(bx - r * 0.35f, by - r * 0.35f, r * 0.22f, p);
+        }
+
+        private void drawBlob(Canvas canvas, float w, float hgt, float dp, float t, float breath, boolean blink,
+                              int bodyC, int lineC, int accentC, int eyeC, int blushC) {
+            // soft squash & stretch anchored at the bottom
+            canvas.save();
+            canvas.scale(1f - 0.014f * breath, 1f + 0.026f * breath, w / 2f, hgt * 0.80f);
+
+            float L = w * 0.15f, R = w * 0.85f, T = hgt * 0.10f, B = hgt * 0.79f;
             float r = w * 0.35f;
             Path body = new Path();
             body.moveTo(L, B);
@@ -1444,98 +1623,129 @@ public final class WifeyService extends Service {
             body.cubicTo(L, T, L + w * 0.10f, T, w / 2f, T);
             body.cubicTo(R - w * 0.10f, T, R, T, R, T + r);
             body.lineTo(R, B);
-            // wavy skirt
             float wave = w * 0.14f;
-            body.quadTo(R - wave * 0.5f, B + w * 0.07f, R - wave, B - w * 0.01f);
-            body.quadTo(R - wave * 1.5f, B + w * 0.07f, R - wave * 2f, B - w * 0.01f);
-            body.quadTo(R - wave * 2.5f, B + w * 0.07f, R - wave * 3f, B - w * 0.01f);
-            body.quadTo(R - wave * 3.5f, B + w * 0.07f, R - wave * 4f, B - w * 0.01f);
-            body.quadTo(R - wave * 4.5f, B + w * 0.07f, L, B - w * 0.01f);
+            body.quadTo(R - wave * 0.5f, B + w * 0.075f, R - wave, B - w * 0.01f);
+            body.quadTo(R - wave * 1.5f, B + w * 0.075f, R - wave * 2f, B - w * 0.01f);
+            body.quadTo(R - wave * 2.5f, B + w * 0.075f, R - wave * 3f, B - w * 0.01f);
+            body.quadTo(R - wave * 3.5f, B + w * 0.075f, R - wave * 4f, B - w * 0.01f);
+            body.quadTo(R - wave * 4.5f, B + w * 0.075f, L, B - w * 0.01f);
             body.close();
+
+            // drop shadow under the skirt for depth
             p.setStyle(Paint.Style.FILL);
-            p.setColor(bodyC);
+            p.setColor(0x22000000);
+            canvas.drawOval(new RectF(L + w * 0.03f, B - hgt * 0.03f, R - w * 0.03f, B + hgt * 0.045f), p);
+            // 3D shaded body
+            p.setShader(new RadialGradient(w * 0.37f, hgt * 0.29f, w * 0.72f,
+                    new int[]{mix(bodyC, Color.WHITE, 0.82f), mix(bodyC, Color.WHITE, 0.18f), bodyC, mix(bodyC, 0x000000, 0.28f)},
+                    new float[]{0f, 0.28f, 0.62f, 1f}, Shader.TileMode.CLAMP));
             canvas.drawPath(body, p);
+            p.setShader(null);
+
+            // inner rim light and outer line
             p.setStyle(Paint.Style.STROKE);
-            p.setStrokeWidth(1.7f * dp);
+            p.setStrokeWidth(1.6f * dp);
             p.setColor(lineC);
             canvas.drawPath(body, p);
+            p.setColor(0x66FFFFFF);
+            p.setStrokeWidth(2.2f * dp);
+            Path rim = new Path();
+            rim.moveTo(L + w * 0.05f, B - hgt * 0.08f);
+            rim.lineTo(L + w * 0.05f, T + r * 0.95f);
+            rim.quadTo(L + w * 0.08f, T + hgt * 0.035f, w * 0.42f, T + hgt * 0.02f);
+            canvas.drawPath(rim, p);
             p.setStyle(Paint.Style.FILL);
 
-            // bow / heart on top
-            float bx = w * 0.66f, by = hgt * 0.14f + bob;
-            p.setColor(accentC);
+            // belly sheen
+            p.setShader(new RadialGradient(w * 0.46f, hgt * 0.63f, w * 0.24f,
+                    new int[]{0x55FFFFFF, 0x00FFFFFF}, new float[]{0f, 1f}, Shader.TileMode.CLAMP));
+            canvas.drawOval(new RectF(w * 0.27f, hgt * 0.55f, w * 0.65f, hgt * 0.75f), p);
+            p.setShader(null);
+
+            // 3D bow on top with gradient + glint
+            float bx = w * 0.66f, by = hgt * 0.14f;
+            p.setShader(new LinearGradient(bx - w * 0.16f, by - hgt * 0.09f, bx + w * 0.16f, by + hgt * 0.08f,
+                    new int[]{mix(accentC, Color.WHITE, 0.45f), accentC, mix(accentC, Color.BLACK, 0.28f)},
+                    new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
             Path bowL = new Path();
             bowL.moveTo(bx, by);
-            bowL.cubicTo(bx - w * 0.14f, by - hgt * 0.10f, bx - w * 0.18f, by + hgt * 0.08f, bx, by + 1f * dp);
+            bowL.cubicTo(bx - w * 0.16f, by - hgt * 0.12f, bx - w * 0.20f, by + hgt * 0.09f, bx, by + 1f * dp);
             bowL.close();
             canvas.drawPath(bowL, p);
             Path bowR = new Path();
             bowR.moveTo(bx, by);
-            bowR.cubicTo(bx + w * 0.14f, by - hgt * 0.10f, bx + w * 0.18f, by + hgt * 0.08f, bx, by + 1f * dp);
+            bowR.cubicTo(bx + w * 0.16f, by - hgt * 0.12f, bx + w * 0.20f, by + hgt * 0.09f, bx, by + 1f * dp);
             bowR.close();
             canvas.drawPath(bowR, p);
-            canvas.drawCircle(bx, by + 1f * dp, w * 0.045f, p);
+            p.setShader(null);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(1.1f * dp);
+            p.setColor(mix(accentC, Color.BLACK, 0.25f));
+            canvas.drawPath(bowL, p);
+            canvas.drawPath(bowR, p);
+            p.setStyle(Paint.Style.FILL);
+            canvas.drawCircle(bx, by + 1f * dp, w * 0.048f, p);
+            p.setColor(0x99FFFFFF);
+            canvas.drawCircle(bx - w * 0.015f, by - hgt * 0.006f, w * 0.017f, p);
 
-            // blush
-            p.setColor(blushC);
-            p.setAlpha(150);
-            canvas.drawCircle(w * 0.30f, hgt * 0.54f + bob, w * 0.062f, p);
-            canvas.drawCircle(w * 0.70f, hgt * 0.54f + bob, w * 0.062f, p);
+            // 3D glossy blush
+            float blx = w * 0.29f, bly = hgt * 0.535f, brr = w * 0.085f;
+            p.setShader(new RadialGradient(blx, bly, brr,
+                    new int[]{Color.argb(190, Color.red(blushC), Color.green(blushC), Color.blue(blushC)), 0x00FFFFFF},
+                    new float[]{0f, 1f}, Shader.TileMode.CLAMP));
+            // use opaque edge color close to body for a soft fade
+            p.setShader(new RadialGradient(blx - w * 0.26f, bly, brr,
+                    new int[]{Color.argb(185, Color.red(blushC), Color.green(blushC), Color.blue(blushC)),
+                            Color.argb(0, Color.red(bodyC), Color.green(bodyC), Color.blue(bodyC))},
+                    new float[]{0f, 1f}, Shader.TileMode.CLAMP));
+            // (simple two-step alpha circles so it blends on every Android GPU path)
+            p.setShader(null);
+            p.setColor(blushC); p.setAlpha(165);
+            canvas.drawCircle(w * 0.30f, hgt * 0.54f, w * 0.065f, p);
+            p.setAlpha(255);
+            p.setColor(blushC); p.setAlpha(90);
+            canvas.drawCircle(w * 0.70f, hgt * 0.54f, w * 0.065f, p);
             p.setAlpha(255);
 
-            // eyes
-            p.setColor(eyeC);
+            // 3D eyes with gradient and big specular glints
             if (blink) {
-                p.setStrokeWidth(1.8f * dp);
+                p.setColor(eyeC);
                 p.setStyle(Paint.Style.STROKE);
-                canvas.drawLine(w * 0.36f, hgt * 0.46f + bob, w * 0.43f, hgt * 0.46f + bob, p);
-                canvas.drawLine(w * 0.57f, hgt * 0.46f + bob, w * 0.64f, hgt * 0.46f + bob, p);
+                p.setStrokeWidth(2f * dp);
+                p.setStrokeCap(Paint.Cap.ROUND);
+                canvas.drawLine(w * 0.355f, hgt * 0.455f, w * 0.43f, hgt * 0.455f, p);
+                canvas.drawLine(w * 0.57f, hgt * 0.455f, w * 0.645f, hgt * 0.455f, p);
                 p.setStyle(Paint.Style.FILL);
             } else {
-                canvas.drawOval(new RectF(w * 0.36f, hgt * 0.40f + bob, w * 0.43f, hgt * 0.50f + bob), p);
-                canvas.drawOval(new RectF(w * 0.57f, hgt * 0.40f + bob, w * 0.64f, hgt * 0.50f + bob), p);
-                p.setColor(Color.WHITE);
-                canvas.drawCircle(w * 0.415f, hgt * 0.43f + bob, w * 0.016f, p);
-                canvas.drawCircle(w * 0.625f, hgt * 0.43f + bob, w * 0.016f, p);
+                drawEye(canvas, w * 0.395f, hgt * 0.45f, w * 0.043f, hgt * 0.062f, eyeC, dp);
+                drawEye(canvas, w * 0.605f, hgt * 0.45f, w * 0.043f, hgt * 0.062f, eyeC, dp);
             }
 
             // smile
             p.setColor(eyeC);
             p.setStyle(Paint.Style.STROKE);
-            p.setStrokeWidth(1.9f * dp);
+            p.setStrokeWidth(2f * dp);
             p.setStrokeCap(Paint.Cap.ROUND);
             Path smile = new Path();
-            smile.moveTo(w * 0.44f, hgt * 0.56f + bob);
-            smile.quadTo(w * 0.50f, hgt * 0.62f + bob, w * 0.56f, hgt * 0.56f + bob);
+            smile.moveTo(w * 0.435f, hgt * 0.565f);
+            smile.quadTo(w * 0.50f, hgt * 0.63f, w * 0.565f, hgt * 0.565f);
             canvas.drawPath(smile, p);
             p.setStyle(Paint.Style.FILL);
-
-            // tiny z's while idle
-            int phase = (int) (t / 1000f) % 4;
-            if (phase < 2) {
-                p.setColor(0x99FFFFFF);
-                p.setTextSize(8f * dp);
-                p.setTypeface(Typeface.DEFAULT_BOLD);
-                canvas.drawText("z", w * 0.78f, hgt * 0.06f + bob, p);
-                canvas.drawText("z", w * 0.87f, hgt * 0.00f + bob, p);
-            }
             canvas.restore();
+        }
 
-            // name label under the pet
-            String label = wifeyName == null ? "Wifey" : wifeyName.trim();
-            if (label.isEmpty()) label = "Wifey";
-            if (label.length() > 12) label = label.substring(0, 11) + "…";
-            p.setTypeface(Typeface.DEFAULT_BOLD);
-            p.setTextAlign(Paint.Align.CENTER);
-            p.setTextSize(9.5f * getResources().getDisplayMetrics().scaledDensity);
-            p.setStyle(Paint.Style.STROKE);
-            p.setStrokeWidth(2.6f * dp);
-            p.setColor(0xCC1A1420);
-            float ty = hgt * 0.975f;
-            canvas.drawText(label, w / 2f, ty, p);
+        private void drawEye(Canvas canvas, float cx, float cy, float rx, float ry, int eyeC, float dp) {
+            RectF oval = new RectF(cx - rx, cy - ry, cx + rx, cy + ry);
             p.setStyle(Paint.Style.FILL);
+            p.setShader(new RadialGradient(cx - rx * 0.25f, cy - ry * 0.35f, ry * 1.15f,
+                    new int[]{mix(eyeC, Color.WHITE, 0.28f), eyeC, mix(eyeC, Color.BLACK, 0.5f)},
+                    new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
+            canvas.drawOval(oval, p);
+            p.setShader(null);
             p.setColor(0xFFFFFFFF);
-            canvas.drawText(label, w / 2f, ty, p);
+            canvas.drawCircle(cx - rx * 0.32f, cy - ry * 0.38f, rx * 0.42f, p);
+            p.setColor(0xBBFFFFFF);
+            canvas.drawCircle(cx + rx * 0.34f, cy + ry * 0.34f, rx * 0.18f, p);
         }
     }
 }
