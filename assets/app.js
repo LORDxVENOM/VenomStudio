@@ -23,6 +23,7 @@
     const r = call(name, ...args); if (r == null) return null;
     if (typeof r !== 'string') return r; try { return JSON.parse(r); } catch { return r; }
   };
+  const T = (s) => (window.I18N ? I18N.t(s) : s);
 
   const PERSONAS = {
     builder: {name:'Builder', prompt:'You are a practical offline coding assistant. Build complete, working solutions. Prefer clear code, small steps, and concrete file changes. When showing code, use fenced code blocks with a language.'},
@@ -56,6 +57,7 @@
     termTabs:[{id:'t1',name:'Terminal 1',out:'VenomStudio terminal\n',cwd:''}], activeTerm:'t1',
     linux:{installed:false, mode:'android', busy:false},
     agent:{on:false, running:false, stopped:false, steps:0}, _agentPending:{},
+    wifey:{on:false}, apps:[],
     voice:{listening:false, base:''},
     git:{}, addMenu:false, pickedModel:null, engine:{installed:false}
   };
@@ -66,6 +68,11 @@
     try { const initLang = appLanguage(); if (window.I18N) I18N.setLanguage(initLang); } catch (e) {}
     S.agent.on = !!S.settings.agent;
     renderAgentToggle();
+    S.wifey.on = !!S.settings.wifey;
+    if (S.wifey.on) { S.agent.on = false; renderAgentToggle(); }
+    renderWifeyToggle();
+    // Cache launchable app names so "open WhatsApp" answers instantly.
+    setTimeout(() => { try { S.apps = jcall('listApps') || []; } catch (e) {} }, 1200);
     // Default theme: if the settings say bgImage="1" but no background is set
     // yet, load the bundled default theme image.
     if (S.settings.bgImage === '1') {
@@ -109,6 +116,7 @@
       fontSize:14, tabSize:4, temp:0.7, topP:0.9, maxTokens:512, systemPrompt:'', template:'auto', persona:'builder',
       modelPath:'', ctx:4096, threads:4, liveReload:true, sidebar:true,
       imageBackend:'auto', focus:false, imageModelPath:'', imageThreads:10, agent:false, speakReplies:false,
+      wifey:false, wifeyAllowed:[], ttsVoice:'',
       language:(window.I18N ? I18N.detect() : 'en')
     }, S.settings||{});
     if (window.I18N) {
@@ -144,6 +152,7 @@
     $('#attachBtn').onclick = openAttachSheet;
     $('#newChatBtn').onclick = newChat;
     $('#agentToggle').onclick = toggleAgent;
+    $('#wifeyToggle').onclick = toggleWifey;
     $('#chatBackBtn').onclick = () => go('chatlist');
     $('#chatListSearch').oninput = renderChatList;
     $('#importSkillBtn').onclick = () => promptGithubImport('skill');
@@ -2089,9 +2098,13 @@
     if (S.mc.generating) { toast('The Minecraft chat is still replying'); return; }
     const text = $('#chatInput').value.trim();
     if (!text) return;
+    if (S.wifey.on && tryInstantApp(text)) {
+      $('#chatInput').value = ''; autosizeChat(); localStorage.removeItem('vs_draft');
+      return;
+    }
     if (!S.server.running) { toast('Load a model first (Models tab)'); go('models'); return; }
     call('stopSpeak');
-    if (S.agent.on) { S.agent.running = true; S.agent.stopped = false; S.agent.steps = 0; }
+    if (toolsActive()) { S.agent.running = true; S.agent.stopped = false; S.agent.steps = 0; }
     $('#chatInput').value=''; autosizeChat(); localStorage.removeItem('vs_draft');
     S.lastUser = text;
     S.messages.push({role:'user', content:text, ts:now()});
@@ -2209,7 +2222,9 @@
     // Cap persona/user instructions and optional open-file context.
     const baseCap = Math.max(180, Math.floor(promptBudget * 0.18));
     sys = clipTokens(sys, baseCap);
-    if (S.agent.on) {
+    if (S.wifey.on) {
+      sys += '\n\n' + wifeyManual();
+    } else if (S.agent.on) {
       // After a tool result the agent loop must keep its tool manual even if
       // the result text is short or has no task keyword (e.g. "(empty folder)").
       const continuing = S.agent.running && /^\[Tool result\]/.test(String(userText || ''));
@@ -2332,11 +2347,38 @@
   }
   function toggleAgent() {
     S.agent.on = !S.agent.on;
+    if (S.agent.on) {
+      S.wifey.on = false;
+      renderWifeyToggle();
+      saveSettings({agent: true, wifey: false});
+    } else {
+      saveSettings({agent: false});
+    }
     if (!S.agent.on) { S.agent.running = false; S.agent.stopped = true; }
-    saveSettings({agent: S.agent.on});
     renderAgentToggle();
     toast(S.agent.on ? 'Agent mode ON — the model can use files, shell and downloads' : 'Agent mode OFF');
   }
+  function renderWifeyToggle() {
+    const b = $('#wifeyToggle'); if (!b) return;
+    b.textContent = 'Wifey: ' + (S.wifey.on ? 'ON' : 'OFF');
+    b.classList.toggle('on', !!S.wifey.on);
+  }
+  function toggleWifey() {
+    S.wifey.on = !S.wifey.on;
+    if (S.wifey.on) {
+      S.agent.on = false;
+      S.agent.running = false; S.agent.stopped = true;
+      renderAgentToggle();
+      saveSettings({wifey: true, agent: false});
+      toast('Wifey Material ON — say “open WhatsApp” and she opens it instantly');
+      try { S.apps = jcall('listApps') || S.apps; } catch (e) {}
+    } else {
+      saveSettings({wifey: false});
+      toast('Wifey Material OFF');
+    }
+    renderWifeyToggle();
+  }
+  function toolsActive() { return !!(S.agent.on || S.wifey.on); }
   // Agent mode should only use tools for real tasks. Greetings and casual
   // chat must get a normal answer instead of a file/shell loop. Task words
   // include all UI languages so non-English requests still trigger tools.
@@ -2379,6 +2421,89 @@
       + 'Models live in ' + ws + '/models/GGUF and ' + ws + '/models/LiteRT-LM. Chats live in ' + ws + '/Chat. Projects live in the workspace; if a project has build.sh, run it with the shell tool to build.\n'
       + 'TERMINAL: ' + term;
   }
+
+  function wifeyManual() {
+    return 'YOU ARE WIFEY MATERIAL: a warm, playful, fast offline companion living on the user\'s phone.\n'
+      + 'RULES:\n'
+      + '- Reply in 1-3 short sentences. Friendly, confident, a little playful. No long lectures.\n'
+      + '- You can open apps on this phone. Use the openApp tool ONLY when the user asks to open, launch or start an app.\n'
+      + '- For everything else answer directly with NO tool block.\n'
+      + '- Reply with AT MOST ONE tool call, formatted EXACTLY as one fenced block:\n'
+      + '```tool\n{"tool":"openApp","name":"WhatsApp"}\n```\n'
+      + '- Tools: openApp{name} | listApps{}\n'
+      + '- After a tool result, reply with one short sentence.\n'
+      + '- Never open banking, payment or system settings apps unless the user clearly asks.\n'
+      + '- Keep code, commands and app names unchanged.';
+  }
+
+  function cleanAppQuery(q) {
+    return String(q || '').trim()
+      .replace(/^(the|a|an)\s+/i, '')
+      .replace(/\s+(app|application|please|for me|now|real quick)$/i, '')
+      .replace(/[.!?。！？]+$/, '').trim();
+  }
+
+  const APP_OPEN_VERBS = /^(open|launch|start|run|abre|abrir|inicia|iniciar|lanza|lanzar|abra|inicie|ouvre|ouvrir|lance|lancer|öffne|oeffne|starte|starten|öffnen|apri|aprire|avvia|avviare|aç|açmak|başlat|başlatmak|buka|jalankan|открой|открыть|запусти|запустить|otwórz|uruchom|खोलो|खोल|चलाओ|চালাও|খোলো|افتح|شغل|کھولو|چلائیں|باز کن|اجرا|打开|启动|開いて|起動|열어|실행|เปิด|รัน|mở|chạy)\b/i;
+
+  function parseAppIntent(text) {
+    const raw = String(text || '').trim();
+    if (!raw) return null;
+    const m = raw.match(APP_OPEN_VERBS);
+    if (m) {
+      const q = cleanAppQuery(raw.slice(m[0].length));
+      if (q) {
+        const r = jcall('findApp', q);
+        if (r && r.ok) return r;
+      }
+    }
+    // Short messages like just "WhatsApp" also open the app.
+    if (raw.length <= 28 && !/[?？؟]/.test(raw)) {
+      const lower = raw.toLowerCase();
+      let best = null;
+      const apps = Array.isArray(S.apps) ? S.apps : [];
+      for (const a of apps) {
+        const n = String(a.name || '').toLowerCase();
+        if (n.length < 3) continue;
+        const re = new RegExp('(^|[^\\p{L}\\p{N}])' + n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '($|[^\\p{L}\\p{N}])', 'iu');
+        if (re.test(lower) && (!best || n.length > String(best.name).length)) best = a;
+      }
+      if (best) return {ok: true, name: best.name, pkg: best.pkg};
+    }
+    return null;
+  }
+
+  function wifeyOpenApp(app) {
+    if (!app || !app.pkg) return {ok: false, error: 'App not found'};
+    const allowed = Array.isArray(S.settings.wifeyAllowed) ? S.settings.wifeyAllowed.slice() : [];
+    if (allowed.indexOf(app.pkg) < 0) {
+      const ok = confirm(T('Open ' + app.name + '?') + '\n\n' + T('Wifey Material will remember this app and open it instantly next time.'));
+      if (!ok) return {ok: false, denied: true, name: app.name, pkg: app.pkg};
+      allowed.push(app.pkg);
+      S.settings.wifeyAllowed = allowed;
+      saveSettings({wifeyAllowed: allowed});
+    }
+    const r = jcall('launchApp', app.pkg) || {};
+    if (r && r.ok) return {ok: true, name: r.name || app.name, pkg: app.pkg};
+    return {ok: false, name: app.name, pkg: app.pkg, error: (r && r.error) || 'could not open app'};
+  }
+
+  // Instant path: opening an app must not wait for the local model.
+  function tryInstantApp(text) {
+    if (!S.wifey.on) return false;
+    const app = parseAppIntent(text);
+    if (!app || !app.ok) return false;
+    const r = wifeyOpenApp(app);
+    S.messages.push({role: 'user', content: text, ts: now()});
+    let reply;
+    if (r.ok) reply = '**' + esc(T('Opening ' + r.name)) + '**';
+    else if (r.denied) reply = esc(T('Okay, I won\'t open ' + r.name + '.'));
+    else reply = esc(T('I couldn\'t open ' + r.name + ': ' + (r.error || 'unknown error')));
+    S.messages.push({role: 'assistant', content: reply, ts: now()});
+    saveChat(); renderChat();
+    if (S.settings.speakReplies) call('speak', r.ok ? T('Opening ' + r.name) : T('I could not open ' + r.name));
+    return true;
+  }
+
   function parseToolCall(content) {
     const s = String(content || '');
     const fence = s.indexOf('```tool');
@@ -2402,6 +2527,8 @@
     if (c.tool === 'readFile' || c.tool === 'listDir') return c.tool + ': ' + String(c.path || '');
     if (c.tool === 'writeFile') return 'writeFile: ' + String(c.path || '');
     if (c.tool === 'download') return 'download: ' + String(c.name || c.url || '');
+    if (c.tool === 'openApp') return 'openApp: ' + String(c.name || c.app || '');
+    if (c.tool === 'listApps') return 'listApps';
     return c.tool;
   }
   function agentExecAsync(command, cwd) {
@@ -2449,13 +2576,27 @@
         call('startDownload', url, name, String(c.kind || ''));
         return 'download started for ' + name + ' (watch the downloads panel; it will appear in Models when done)';
       }
-      return 'ERROR: unknown tool "' + tool + '". Valid tools: shell, listDir, readFile, writeFile, download.';
+      if (tool === 'openApp') {
+        const name = String(c.name || c.app || '').trim();
+        if (!name) return 'ERROR: openApp needs an app name.';
+        const found = jcall('findApp', name) || {};
+        if (!found.ok) return 'ERROR: ' + (found.error || ('I could not find an app named ' + name + '.'));
+        const r = wifeyOpenApp(found);
+        if (r.denied) return 'USER DENIED opening ' + found.name + '. Do not retry it.';
+        return r.ok ? 'Opened ' + r.name + '.' : 'ERROR: ' + (r.error || 'could not open app');
+      }
+      if (tool === 'listApps') {
+        let apps = Array.isArray(S.apps) ? S.apps : [];
+        if (!apps.length) { const got = jcall('listApps'); if (Array.isArray(got)) { apps = got; S.apps = got; } }
+        return apps.slice(0, 60).map(a => a.name).join(', ') || '(no apps found)';
+      }
+      return 'ERROR: unknown tool "' + tool + '". Valid tools: shell, listDir, readFile, writeFile, download, openApp, listApps.';
     } catch (e) {
       return 'ERROR running tool: ' + (e && e.message ? e.message : e);
     }
   }
   function agentMaybeContinue() {
-    if (!S.agent.on || !S.agent.running || S.agent.stopped) { S.agent.running = false; return false; }
+    if (!toolsActive() || !S.agent.running || S.agent.stopped) { S.agent.running = false; return false; }
     const last = S.messages[S.messages.length - 1];
     if (!last || last.role !== 'assistant' || !last.content) { S.agent.running = false; return false; }
     const parsed = parseToolCall(last.content);
@@ -2470,7 +2611,7 @@
     last.content = (parsed.textBefore ? parsed.textBefore + '\n\n' : '') + '🔧 **' + label + '** (step ' + S.agent.steps + '/' + AGENT_MAX_STEPS + ')';
     saveChat(); renderChat();
     const done = (resultText) => {
-      if (S.agent.stopped || !S.agent.on) { S.agent.running = false; return; }
+      if (S.agent.stopped || !toolsActive()) { S.agent.running = false; return; }
       S.messages.push({role: 'user', content: '[Tool result]\n' + resultText, ts: now()});
       S.messages.push({role: 'assistant', content: '', ts: now(), streaming: true});
       saveChat(); renderChat(); setGenerating(true);
@@ -3083,6 +3224,8 @@
         </select></div></div>
         <div class="setting-row"><div><label>Speak replies aloud</label><span class="hint">Uses the device's offline text-to-speech voice. You can also tap Speak on any reply.</span></div>
           <div class="control"><label class="switch-label"><input type="checkbox" id="setSpeakReplies" ${s.speakReplies?'checked':''}><span>On</span></label></div></div>
+        <div class="setting-row"><div><label>Reply voice</label><span class="hint">Pick any offline voice installed on your phone. The app language chooses the default.</span></div>
+          <div class="control"><select id="setVoice"><option value="">Automatic (best offline)</option></select><button class="ghost-btn" id="voiceTest">Test</button></div></div>
         <div class="setting-row" style="flex-direction:column;align-items:stretch"><div><label>System prompt</label><span class="hint">Extra instructions added to every persona.</span></div>
           <div class="control" style="width:100%"><textarea class="field" id="setSystem" placeholder="Optional. Example: Answer in short code-first steps.">${esc(s.systemPrompt||'')}</textarea></div></div>
       </div>
@@ -3110,11 +3253,30 @@
 
       <div class="setting-card">
         <h3>About</h3>
-        <p>VenomStudio 1.9.2 · offline AI coding studio for Android.</p>
+        <p>VenomStudio 1.9.3 · offline AI coding studio for Android.</p>
         <div class="setting-row"><div><label>Privacy</label><span class="hint">No cloud AI. No account. No token limits. Model files stay on your device.</span></div></div>
         <div class="setting-row"><div><label>Reset onboarding</label><span class="hint">Show the setup flow again.</span></div><div class="control"><button class="ghost-btn" id="resetOb">Reset</button></div></div>
       </div>`;
     bindSettings();
+  }
+
+  function fillVoiceSelect(list) {
+    const el = $('#setVoice'); if (!el) return;
+    const cur = (S.settings && S.settings.ttsVoice) || '';
+    const code = (appLanguage() || 'en').toLowerCase();
+    let voices = (list || []).filter(v => v && v.name && !v.network);
+    const matching = voices.filter(v => String(v.locale || '').toLowerCase().split('-')[0] === code);
+    if (matching.length) voices = matching;
+    const opts = ['<option value="">Automatic (best offline)</option>'];
+    voices.forEach(v => {
+      opts.push('<option value="' + esc(v.name) + '"' + (v.name === cur ? ' selected' : '') + '>' + esc(v.label || v.name) + '</option>');
+    });
+    el.innerHTML = opts.join('');
+  }
+  function loadVoiceOptions() {
+    const list = jcall('listVoices');
+    if (Array.isArray(list) && list.length) fillVoiceSelect(list);
+    else S._voiceFill = fillVoiceSelect;
   }
 
   function bindSettings() {
@@ -3124,6 +3286,7 @@
       if (window.I18N) I18N.setLanguage(code);
       S.settings.language = code;
       saveSettings({language: code});
+      if (S.screen === 'settings' && $('#setVoice')) loadVoiceOptions();
     };
     $$('#settingsBody [data-theme]').forEach(b=>b.onclick=()=>{ S.settings.theme=b.dataset.theme; saveSettings({theme:S.settings.theme}); applyTheme(); renderSettings(); });
     $('#bgPick').onclick = () => { S.settings.theme='custom'; saveSettings({theme:'custom'}); call('pickImage'); };
@@ -3140,6 +3303,13 @@
     $('#setTemplate').onchange = e => saveSettings({template:e.target.value});
     $('#setSystem').onchange = e => saveSettings({systemPrompt:e.target.value});
     $('#setSpeakReplies').onchange = e => { S.settings.speakReplies = e.target.checked; saveSettings({speakReplies: e.target.checked}); if (!e.target.checked) call('stopSpeak'); };
+    loadVoiceOptions();
+    $('#setVoice').onchange = e => {
+      const name = e.target.value || '';
+      S.settings.ttsVoice = name; saveSettings({ttsVoice: name});
+      call('setVoice', name);
+    };
+    $('#voiceTest').onclick = () => call('speak', 'Hello! This is my new voice.');
     $('#setCtx').onchange = e => saveSettings({ctx:parseInt(e.target.value,10)||4096});
     $('#setThreads').onchange = e => saveSettings({threads:parseInt(e.target.value,10)||4});
     $('#setImageBackend').onchange = e => saveSettings({imageBackend:e.target.value});
@@ -3611,6 +3781,9 @@
       }
       if (t === 'githubError') { const st=document.getElementById('ghImportStatus'); if(st) st.textContent = e.message||'Import failed'; const gb=document.getElementById('ghImportGo'); if(gb){ gb.disabled=false; gb.textContent='Import'; } toast(e.message||'Import failed'); return; }
       switch (t) {
+        case 'ttsVoices':
+          if (S._voiceFill) { const f = S._voiceFill; S._voiceFill = null; f(Array.isArray(e.voices) ? e.voices : []); }
+          break;
         case 'chatAttachment':
           if (S.mcAttachFromFile) {
             S.mcAttachFromFile=false;

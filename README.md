@@ -12,7 +12,8 @@ no token limits: everything runs on your phone.
 - **Chat** — GGUF and LiteRT-LM models, image attachments with vision
   models (SmolVLM-500M / Qwen2.5-VL-3B with their mmproj projector),
   offline voice input (on-device speech recognition) and read-aloud
-  replies (offline TTS), both using the selected app language, file
+  replies (offline TTS) with a picker for any installed offline voice,
+  both using the selected app language, file
   attachments, personas, skills/plugins
 - **20 UI languages** — English, Español, Português, Français, Deutsch,
   हिन्दी, العربية (RTL), Bahasa Indonesia, Русский, 简体中文, 日本語, 한국어,
@@ -24,6 +25,11 @@ no token limits: everything runs on your phone.
   shell/write/download actions, max 10 steps; greetings and casual chat
   answer directly without tools, and the agent won't inspect model files
   unless asked
+- **Wifey Material mode** — a fast companion mode that opens apps on your
+  phone from chat (for example “open WhatsApp”) or a tool call. First time
+  per app it asks for confirmation and saves the app, then opens it
+  instantly without waiting for the model. It also replies briefly and
+  follows the selected app language; the normal model is used for other chat
 - **Image Studio** — single-file diffusion GGUFs (SD 1.5/2.x/SDXL…),
   Vulkan/OpenCL acceleration, "Recommended for this device"
 - **Models** — built-in catalog, Hugging Face search, paste-a-link and

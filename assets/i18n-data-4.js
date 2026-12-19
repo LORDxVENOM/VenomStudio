@@ -284,5 +284,16 @@
   "Height": {ja:"高さ", ko:"높이"},
   "Steps": {ja:"ステップ", ko:"단계"},
   "Threads": {ja:"スレッド", ko:"스레드"},
-  "Seed": {ja:"シード", ko:"시드"}
+  "Seed": {ja:"シード", ko:"시드"},
+  "Reply voice": {ja:"応答の声", ko:"응답 목소리"},
+  "Pick any offline voice installed on your phone. The app language chooses the default.": {ja:"スマートフォンにインストール済みのオフライン音声を選びます。デフォルトはアプリの言語で決まります。", ko:"휴대폰에 설치된 오프라인 음성을 선택하세요. 기본값은 앱 언어로 정해집니다."},
+  "Automatic (best offline)": {ja:"自動（最適なオフライン）", ko:"자동 (최적의 오프라인)"},
+  "Test": {ja:"テスト", ko:"테스트"},
+  "Wifey Material: open apps and reply instantly": {ja:"Wifey Material：アプリを開いてすぐに返信", ko:"Wifey Material: 앱을 열고 즉시 답장"},
+  "Open {0}?": {ja:"{0}を開きますか？", ko:"{0}을(를) 열까요?"},
+  "Wifey Material will remember this app and open it instantly next time.": {ja:"Wifey Material はこのアプリを記憶し、次回はすぐに開きます。", ko:"Wifey Material이 이 앱을 기억하고 다음에는 즉시 엽니다."},
+  "Opening {0}": {ja:"{0}を開いています", ko:"{0} 여는 중"},
+  "Okay, I won't open {0}.": {ja:"了解、{0}は開きません。", ko:"알겠어, {0} 안 열게."},
+  "I couldn't open {0}: {1}": {ja:"{0}を開けませんでした：{1}", ko:"{0}을(를) 열지 못했어: {1}"},
+  "I could not open {0}": {ja:"{0}を開けませんでした", ko:"{0}을(를) 열지 못했어"}
 });

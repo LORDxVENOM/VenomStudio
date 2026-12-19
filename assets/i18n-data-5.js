@@ -296,5 +296,16 @@
   "Height": {it:"Altezza", tr:"Yükseklik"},
   "Steps": {it:"Passaggi", tr:"Adımlar"},
   "Threads": {it:"Thread", tr:"İş parçacıkları"},
-  "Seed": {it:"Seed", tr:"Tohum"}
+  "Seed": {it:"Seed", tr:"Tohum"},
+  "Reply voice": {it:"Voce delle risposte", tr:"Yanıt sesi"},
+  "Pick any offline voice installed on your phone. The app language chooses the default.": {it:"Scegli una voce offline installata sul telefono. La lingua dell'app sceglie quella predefinita.", tr:"Telefonunda yüklü herhangi bir çevrimdışı ses seç. Varsayılanı uygulama dili belirler."},
+  "Automatic (best offline)": {it:"Automatico (migliore offline)", tr:"Otomatik (en iyi çevrimdışı)"},
+  "Test": {it:"Prova", tr:"Dene"},
+  "Wifey Material: open apps and reply instantly": {it:"Wifey Material: apre app e risponde subito", tr:"Wifey Material: uygulamaları açar ve anında yanıtlar"},
+  "Open {0}?": {it:"Aprire {0}?", tr:"{0} açılsın mı?"},
+  "Wifey Material will remember this app and open it instantly next time.": {it:"Wifey Material ricorderà questa app e la aprirà subito la prossima volta.", tr:"Wifey Material bu uygulamayı hatırlayacak ve bir sonraki seferde anında açacak."},
+  "Opening {0}": {it:"Apertura di {0}", tr:"{0} açılıyor"},
+  "Okay, I won't open {0}.": {it:"Va bene, non apro {0}.", tr:"Tamam, {0} uygulamasını açmayacağım."},
+  "I couldn't open {0}: {1}": {it:"Impossibile aprire {0}: {1}", tr:"{0} açılamadı: {1}"},
+  "I could not open {0}": {it:"Impossibile aprire {0}", tr:"{0} açılamadı"}
 });

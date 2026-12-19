@@ -294,5 +294,16 @@
   "Height": {fa:"ارتفاع", pl:"Wysokość"},
   "Steps": {fa:"مراحل", pl:"Kroki"},
   "Threads": {fa:"رشته‌ها", pl:"Wątki"},
-  "Seed": {fa:"بذر", pl:"Ziarno"}
+  "Seed": {fa:"بذر", pl:"Ziarno"},
+  "Reply voice": {fa:"صدای پاسخ", pl:"Głos odpowiedzi"},
+  "Pick any offline voice installed on your phone. The app language chooses the default.": {fa:"هر صدای آفلاینی را که روی گوشی نصب است انتخاب کنید. زبان برنامه پیش‌فرض را تعیین می‌کند.", pl:"Wybierz dowolny głos offline zainstalowany w telefonie. Domyślny wybiera język aplikacji."},
+  "Automatic (best offline)": {fa:"خودکار (بهترین آفلاین)", pl:"Automatycznie (najlepszy offline)"},
+  "Test": {fa:"آزمایش", pl:"Testuj"},
+  "Wifey Material: open apps and reply instantly": {fa:"Wifey Material: برنامه‌ها را باز می‌کند و فوراً پاسخ می‌دهد", pl:"Wifey Material: otwiera aplikacje i odpowiada natychmiast"},
+  "Open {0}?": {fa:"{0} باز شود؟", pl:"Otworzyć {0}?"},
+  "Wifey Material will remember this app and open it instantly next time.": {fa:"Wifey Material این برنامه را به خاطر می‌سپارد و بار بعد فوراً بازش می‌کند.", pl:"Wifey Material zapamięta tę aplikację i następnym razem otworzy ją natychmiast."},
+  "Opening {0}": {fa:"در حال باز کردن {0}", pl:"Otwieranie {0}"},
+  "Okay, I won't open {0}.": {fa:"باشه، {0} را باز نمی‌کنم.", pl:"Dobrze, nie otworzę {0}."},
+  "I couldn't open {0}: {1}": {fa:"باز کردن {0} ممکن نشد: {1}", pl:"Nie udało się otworzyć {0}: {1}"},
+  "I could not open {0}": {fa:"باز کردن {0} ممکن نشد", pl:"Nie udało się otworzyć {0}"}
 });

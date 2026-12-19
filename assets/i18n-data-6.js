@@ -295,5 +295,16 @@
   "Height": {vi:"Chiều cao", th:"ความสูง"},
   "Steps": {vi:"Số bước", th:"ขั้นตอน"},
   "Threads": {vi:"Luồng", th:"เธรด"},
-  "Seed": {vi:"Hạt giống", th:"ซีด"}
+  "Seed": {vi:"Hạt giống", th:"ซีด"},
+  "Reply voice": {vi:"Giọng trả lời", th:"เสียงตอบกลับ"},
+  "Pick any offline voice installed on your phone. The app language chooses the default.": {vi:"Chọn bất kỳ giọng ngoại tuyến nào đã cài trên điện thoại. Ngôn ngữ ứng dụng quyết định giọng mặc định.", th:"เลือกเสียงออฟไลน์ที่ติดตั้งในโทรศัพท์ ภาษาของแอปจะเลือกค่าเริ่มต้น"},
+  "Automatic (best offline)": {vi:"Tự động (tốt nhất ngoại tuyến)", th:"อัตโนมัติ (ออฟไลน์ที่ดีที่สุด)"},
+  "Test": {vi:"Thử", th:"ทดสอบ"},
+  "Wifey Material: open apps and reply instantly": {vi:"Wifey Material: mở ứng dụng và trả lời tức thì", th:"Wifey Material: เปิดแอปและตอบกลับทันที"},
+  "Open {0}?": {vi:"Mở {0}?", th:"เปิด {0}?"},
+  "Wifey Material will remember this app and open it instantly next time.": {vi:"Wifey Material sẽ nhớ ứng dụng này và mở ngay lần sau.", th:"Wifey Material จะจำแอปนี้และเปิดให้ทันทีในครั้งหน้า"},
+  "Opening {0}": {vi:"Đang mở {0}", th:"กำลังเปิด {0}"},
+  "Okay, I won't open {0}.": {vi:"Được rồi, tôi không mở {0}.", th:"โอเค ฉันจะไม่เปิด {0}"},
+  "I couldn't open {0}: {1}": {vi:"Không thể mở {0}: {1}", th:"เปิด {0} ไม่ได้: {1}"},
+  "I could not open {0}": {vi:"Không thể mở {0}", th:"เปิด {0} ไม่ได้"}
 });

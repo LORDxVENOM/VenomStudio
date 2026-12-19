@@ -177,8 +177,109 @@ public final class Bridge {
         if (lang == android.speech.tts.TextToSpeech.LANG_MISSING_DATA
                 || lang == android.speech.tts.TextToSpeech.LANG_NOT_SUPPORTED) return false;
         pickOfflineVoice(tts, loc);
+        applySavedVoice(tts, loc);
         ttsLocale = loc;
         return true;
+    }
+
+    /** Apply the voice the user picked in Settings, but only if it matches the
+     *  current reply language and is an offline voice. */
+    private void applySavedVoice(android.speech.tts.TextToSpeech t, java.util.Locale loc) {
+        try {
+            String saved = Settings.load(c).optString("ttsVoice", "");
+            if (saved == null || saved.trim().isEmpty()) return;
+            java.util.Set<android.speech.tts.Voice> voices = t.getVoices();
+            if (voices == null) return;
+            for (android.speech.tts.Voice v : voices) {
+                if (v == null || !saved.equals(v.getName()) || v.isNetworkConnectionRequired()) continue;
+                java.util.Locale vl = v.getLocale();
+                if (vl != null && loc != null && loc.getLanguage().equalsIgnoreCase(vl.getLanguage())) t.setVoice(v);
+                return;
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    /** List installed offline voices for the Settings picker. Initializes TTS
+     *  on first use and pushes a "ttsVoices" event when the list is ready. */
+    @JavascriptInterface
+    public String listVoices() {
+        if (tts != null && ttsReady) return voicesJson().toString();
+        initTtsForVoices();
+        return "[]";
+    }
+
+    private void initTtsForVoices() {
+        ui.post(new Runnable() {
+            @Override public void run() {
+                try {
+                    if (tts != null) return;
+                    tts = new android.speech.tts.TextToSpeech(c, new android.speech.tts.TextToSpeech.OnInitListener() {
+                        @Override public void onInit(int status) {
+                            if (status != android.speech.tts.TextToSpeech.SUCCESS) {
+                                resetTts();
+                                emit("ttsVoices", obj("voices", new JSONArray()));
+                                return;
+                            }
+                            ttsReady = true;
+                            try { applyTtsLocale(appLocale()); } catch (Throwable ignored) {}
+                            emit("ttsVoices", obj("voices", voicesJson()));
+                        }
+                    });
+                } catch (Throwable e) {
+                    emit("ttsVoices", obj("voices", new JSONArray()));
+                }
+            }
+        });
+    }
+
+    private JSONArray voicesJson() {
+        JSONArray out = new JSONArray();
+        try {
+            if (tts == null) return out;
+            java.util.Set<android.speech.tts.Voice> voices = tts.getVoices();
+            if (voices == null) return out;
+            List<android.speech.tts.Voice> list = new ArrayList<>(voices);
+            java.util.Collections.sort(list, new java.util.Comparator<android.speech.tts.Voice>() {
+                @Override public int compare(android.speech.tts.Voice a, android.speech.tts.Voice b) {
+                    boolean an = a != null && a.isNetworkConnectionRequired();
+                    boolean bn = b != null && b.isNetworkConnectionRequired();
+                    if (an != bn) return an ? 1 : -1;
+                    String al = a == null || a.getLocale() == null ? "" : a.getLocale().toLanguageTag();
+                    String bl = b == null || b.getLocale() == null ? "" : b.getLocale().toLanguageTag();
+                    int c = al.compareToIgnoreCase(bl);
+                    if (c != 0) return c;
+                    return (a == null ? "" : a.getName()).compareToIgnoreCase(b == null ? "" : b.getName());
+                }
+            });
+            for (android.speech.tts.Voice v : list) {
+                if (v == null || v.isNetworkConnectionRequired()) continue;
+                JSONObject o = new JSONObject();
+                String tag = v.getLocale() == null ? "" : v.getLocale().toLanguageTag();
+                String label = v.getName();
+                if (tag != null && !tag.isEmpty()) label = tag + " · " + v.getName();
+                o.put("name", v.getName());
+                o.put("locale", tag == null ? "" : tag);
+                o.put("label", label);
+                o.put("network", v.isNetworkConnectionRequired());
+                o.put("quality", v.getQuality());
+                o.put("latency", v.getLatency());
+                out.put(o);
+            }
+        } catch (Throwable ignored) {}
+        return out;
+    }
+
+    /** Save the user's chosen offline TTS voice (empty = automatic). */
+    @JavascriptInterface
+    public void setVoice(String name) {
+        final String picked = name == null ? "" : name.trim();
+        try { Settings.patch(c, "ttsVoice", picked); } catch (Throwable ignored) {}
+        ui.post(new Runnable() {
+            @Override public void run() {
+                resetTts();
+                emit("toast", obj("message", picked.isEmpty() ? "Voice set to automatic" : "Voice saved"));
+            }
+        });
     }
 
     /** Start offline speech-to-text input (user taps the mic button). */
@@ -486,7 +587,7 @@ public final class Bridge {
             s.put("device", deviceJson());
             s.put("downloads", Downloader.list());
             s.put("hasBackground", hasBg);
-            s.put("version", "1.9.2");
+            s.put("version", "1.9.3");
             String bg = bgDataCache;
             s.put("backgroundData", hasBg && bg != null ? bg : "");
         } catch (Exception ignored) {}
@@ -534,7 +635,7 @@ public final class Bridge {
             s.put("freeText", ModelStore.human(ModelStore.freeBytes(c)));
             s.put("device", deviceJson());
             s.put("rustCore", RustCore.versionOrOff());
-            s.put("version", "1.9.2");
+            s.put("version", "1.9.3");
         } catch (Exception ignored) {}
         return s.toString();
     }
@@ -2811,6 +2912,136 @@ public final class Bridge {
             activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
         } catch (Exception e) {
             emit("toast", obj("message", "No browser available"));
+        }
+    }
+
+    // ---------------------------------------------------------------- apps
+
+    private JSONArray appsCache;
+    private long appsCacheAt;
+
+    /** Launchable apps on this device (name + package), for Wifey Material. */
+    @JavascriptInterface
+    public String listApps() {
+        try {
+            long t = System.currentTimeMillis();
+            if (appsCache != null && t - appsCacheAt < 60000) return appsCache.toString();
+            JSONArray out = scanApps();
+            appsCache = out;
+            appsCacheAt = t;
+            return out.toString();
+        } catch (Throwable e) {
+            return "[]";
+        }
+    }
+
+    private JSONArray scanApps() {
+        JSONArray out = new JSONArray();
+        try {
+            PackageManager pm = c.getPackageManager();
+            Intent main = new Intent(Intent.ACTION_MAIN, null);
+            main.addCategory(Intent.CATEGORY_LAUNCHER);
+            List<android.content.pm.ResolveInfo> ris = pm.queryIntentActivities(main, 0);
+            java.util.HashMap<String, JSONObject> seen = new java.util.HashMap<>();
+            if (ris != null) for (android.content.pm.ResolveInfo ri : ris) {
+                if (ri == null || ri.activityInfo == null) continue;
+                String pkg = ri.activityInfo.packageName;
+                if (pkg == null || pkg.equals(c.getPackageName()) || seen.containsKey(pkg)) continue;
+                CharSequence label = null;
+                try { label = ri.loadLabel(pm); } catch (Throwable ignored) {}
+                String name = label == null ? "" : label.toString().trim();
+                if (name.isEmpty()) name = pkg;
+                JSONObject o = new JSONObject();
+                o.put("name", name);
+                o.put("pkg", pkg);
+                o.put("activity", ri.activityInfo.name == null ? "" : ri.activityInfo.name);
+                seen.put(pkg, o);
+                out.put(o);
+            }
+        } catch (Throwable ignored) {}
+        try {
+            List<JSONObject> list = new ArrayList<>();
+            for (int i = 0; i < out.length(); i++) list.add(out.getJSONObject(i));
+            java.util.Collections.sort(list, new java.util.Comparator<JSONObject>() {
+                @Override public int compare(JSONObject a, JSONObject b) {
+                    return a.optString("name", "").compareToIgnoreCase(b.optString("name", ""));
+                }
+            });
+            JSONArray sorted = new JSONArray();
+            for (JSONObject o : list) sorted.put(o);
+            return sorted;
+        } catch (Throwable ignored) {
+            return out;
+        }
+    }
+
+    /** Find an installed app by label or package without opening it. */
+    @JavascriptInterface
+    public String findApp(String query) {
+        try {
+            String q = query == null ? "" : query.trim();
+            String ql = q.toLowerCase(Locale.US);
+            JSONArray apps = scanApps();
+            JSONObject exact = null, starts = null, contains = null;
+            JSONArray candidates = new JSONArray();
+            for (int i = 0; i < apps.length(); i++) {
+                JSONObject a = apps.getJSONObject(i);
+                String name = a.optString("name", "");
+                String nl = name.toLowerCase(Locale.US);
+                String pkg = a.optString("pkg", "");
+                boolean isExact = !ql.isEmpty() && (nl.equals(ql) || pkg.equalsIgnoreCase(q));
+                boolean isStarts = !ql.isEmpty() && nl.startsWith(ql);
+                boolean isContains = !ql.isEmpty() && nl.contains(ql);
+                if (isExact && exact == null) exact = a;
+                else if (isStarts && starts == null) starts = a;
+                else if (isContains && contains == null) contains = a;
+                if ((isStarts || isContains) && candidates.length() < 8) candidates.put(a);
+            }
+            JSONObject best = exact != null ? exact : (starts != null ? starts : contains);
+            JSONObject o = new JSONObject();
+            if (best != null) {
+                o.put("ok", true);
+                o.put("name", best.optString("name"));
+                o.put("pkg", best.optString("pkg"));
+            } else {
+                o.put("ok", false);
+                o.put("error", q.isEmpty() ? "Tell me which app to open." : "I couldn't find an app named \"" + q + "\".");
+                o.put("candidates", candidates);
+            }
+            return o.toString();
+        } catch (Throwable e) {
+            return obj2("ok", false, "error", "App search failed: " + e.getMessage()).toString();
+        }
+    }
+
+    /** Open an app by package name. */
+    @JavascriptInterface
+    public String launchApp(String pkg) {
+        try {
+            String p = pkg == null ? "" : pkg.trim();
+            if (p.isEmpty()) return obj2("ok", false, "error", "No app package given.").toString();
+            PackageManager pm = c.getPackageManager();
+            Intent i = pm.getLaunchIntentForPackage(p);
+            String name = p;
+            JSONArray apps = scanApps();
+            for (int k = 0; k < apps.length(); k++) {
+                JSONObject a = apps.getJSONObject(k);
+                if (p.equals(a.optString("pkg"))) {
+                    name = a.optString("name", p);
+                    if (i == null && !a.optString("activity").isEmpty()) {
+                        i = new Intent(Intent.ACTION_MAIN);
+                        i.addCategory(Intent.CATEGORY_LAUNCHER);
+                        i.setClassName(p, a.optString("activity"));
+                    }
+                    break;
+                }
+            }
+            if (i == null) return obj2("ok", false, "error", "That app can't be opened on this device.").toString();
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            c.startActivity(i);
+            return obj3("ok", true, "pkg", p, "name", name).toString();
+        } catch (Throwable e) {
+            return obj2("ok", false, "error", "Could not open app: " + e.getMessage()).toString();
         }
     }
 

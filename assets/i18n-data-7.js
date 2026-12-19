@@ -295,5 +295,16 @@
   "Height": {bn:"উচ্চতা", ur:"اونچائی"},
   "Steps": {bn:"ধাপ", ur:"مراحل"},
   "Threads": {bn:"থ্রেড", ur:"تھریڈز"},
-  "Seed": {bn:"সিড", ur:"سیڈ"}
+  "Seed": {bn:"সিড", ur:"سیڈ"},
+  "Reply voice": {bn:"উত্তরের কণ্ঠ", ur:"جواب کی آواز"},
+  "Pick any offline voice installed on your phone. The app language chooses the default.": {bn:"ফোনে ইনস্টল থাকা যেকোনো অফলাইন কণ্ঠ বাছুন। অ্যাপের ভাষা ডিফল্ট ঠিক করে।", ur:"فون پر انسٹال کوئی بھی آف لائن آواز منتخب کریں۔ ایپ کی زبان ڈیفالٹ طے کرتی ہے۔"},
+  "Automatic (best offline)": {bn:"স্বয়ংক্রিয় (সেরা অফলাইন)", ur:"خودکار (بہترین آف لائن)"},
+  "Test": {bn:"পরীক্ষা", ur:"آزمائیں"},
+  "Wifey Material: open apps and reply instantly": {bn:"Wifey Material: অ্যাপ খোলে ও সঙ্গে সঙ্গে উত্তর দেয়", ur:"Wifey Material: ایپس کھولے اور فوراً جواب دے"},
+  "Open {0}?": {bn:"{0} খুলবেন?", ur:"{0} کھولیں؟"},
+  "Wifey Material will remember this app and open it instantly next time.": {bn:"Wifey Material এই অ্যাপটি মনে রাখবে এবং পরের বার সঙ্গে সঙ্গে খুলবে।", ur:"Wifey Material اس ایپ کو یاد رکھے گا اور اگلی بار فوراً کھولے گا۔"},
+  "Opening {0}": {bn:"{0} খোলা হচ্ছে", ur:"{0} کھولا جا رہا ہے"},
+  "Okay, I won't open {0}.": {bn:"ঠিক আছে, আমি {0} খুলব না।", ur:"ٹھیک ہے، میں {0} نہیں کھولوں گا۔"},
+  "I couldn't open {0}: {1}": {bn:"{0} খোলা যায়নি: {1}", ur:"{0} نہیں کھل سکا: {1}"},
+  "I could not open {0}": {bn:"{0} খোলা যায়নি", ur:"{0} نہیں کھل سکا"}
 });
