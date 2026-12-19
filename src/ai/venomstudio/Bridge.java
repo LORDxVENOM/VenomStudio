@@ -587,7 +587,7 @@ public final class Bridge {
             s.put("device", deviceJson());
             s.put("downloads", Downloader.list());
             s.put("hasBackground", hasBg);
-            s.put("version", "1.9.3");
+            s.put("version", "1.9.4");
             String bg = bgDataCache;
             s.put("backgroundData", hasBg && bg != null ? bg : "");
         } catch (Exception ignored) {}
@@ -635,7 +635,7 @@ public final class Bridge {
             s.put("freeText", ModelStore.human(ModelStore.freeBytes(c)));
             s.put("device", deviceJson());
             s.put("rustCore", RustCore.versionOrOff());
-            s.put("version", "1.9.3");
+            s.put("version", "1.9.4");
         } catch (Exception ignored) {}
         return s.toString();
     }
@@ -856,6 +856,7 @@ public final class Bridge {
             restoreDnd();
             emit("focusChanged", obj("on", false));
         }
+        try { emit("resumed", obj("overlay", hasOverlayPermission())); } catch (Throwable ignored) {}
     }
 
     // ---------------------------------------------------------------- pickers
@@ -3043,6 +3044,59 @@ public final class Bridge {
         } catch (Throwable e) {
             return obj2("ok", false, "error", "Could not open app: " + e.getMessage()).toString();
         }
+    }
+
+    @JavascriptInterface
+    public boolean hasOverlayPermission() {
+        try {
+            if (Build.VERSION.SDK_INT >= 23) return android.provider.Settings.canDrawOverlays(c);
+            return true;
+        } catch (Throwable e) { return false; }
+    }
+
+    @JavascriptInterface
+    public void requestOverlayPermission() {
+        ui.post(new Runnable() {
+            @Override public void run() {
+                try {
+                    Intent i = new Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:" + c.getPackageName()));
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    c.startActivity(i);
+                } catch (Throwable e) {
+                    try {
+                        Intent j = new Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION);
+                        j.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        c.startActivity(j);
+                    } catch (Throwable ignored) {}
+                }
+            }
+        });
+    }
+
+    /** Push the current wifeyes/settings to the floating overlay service. */
+    @JavascriptInterface
+    public void syncWifeyes() {
+        try {
+            boolean anyShown = false;
+            JSONArray arr = Settings.load(c).optJSONArray("wifeyes");
+            if (arr != null) {
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject w = arr.optJSONObject(i);
+                    if (w != null && w.optBoolean("shown", false)) { anyShown = true; break; }
+                }
+            }
+            if (!anyShown || (Build.VERSION.SDK_INT >= 23 && !android.provider.Settings.canDrawOverlays(c))) {
+                WifeyService.hideAll(c);
+                return;
+            }
+            WifeyService.sync(c);
+        } catch (Throwable ignored) {}
+    }
+
+    @JavascriptInterface
+    public void openWifeyChat(String id) {
+        try { WifeyService.openChat(c, id == null ? "" : id); } catch (Throwable ignored) {}
     }
 
     @JavascriptInterface

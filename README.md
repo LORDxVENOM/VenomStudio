@@ -25,11 +25,15 @@ no token limits: everything runs on your phone.
   shell/write/download actions, max 10 steps; greetings and casual chat
   answer directly without tools, and the agent won't inspect model files
   unless asked
-- **Wifey Material mode** — a fast companion mode that opens apps on your
-  phone from chat (for example “open WhatsApp”) or a tool call. First time
-  per app it asks for confirmation and saves the app, then opens it
-  instantly without waiting for the model. It also replies briefly and
-  follows the selected app language; the normal model is used for other chat
+- **Wifey (floating companions)** — open the Wifey tab to create
+  companion characters with their own name and look. Each Wifey stays on
+  your screen over other apps like a floating pet (needs “display over
+  other apps” permission); tap her to chat, hear replies with your
+  offline TTS voice in the selected app language, or ask her to open any
+  app on your phone (for example “open WhatsApp”). The first time per app
+  she asks for confirmation, remembers it, and opens it instantly next
+  time. Requires a loaded GGUF or LiteRT model for deeper chat; simple
+  greetings and app opening work without one
 - **Image Studio** — single-file diffusion GGUFs (SD 1.5/2.x/SDXL…),
   Vulkan/OpenCL acceleration, "Recommended for this device"
 - **Models** — built-in catalog, Hugging Face search, paste-a-link and

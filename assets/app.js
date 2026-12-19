@@ -57,7 +57,7 @@
     termTabs:[{id:'t1',name:'Terminal 1',out:'VenomStudio terminal\n',cwd:''}], activeTerm:'t1',
     linux:{installed:false, mode:'android', busy:false},
     agent:{on:false, running:false, stopped:false, steps:0}, _agentPending:{},
-    wifey:{on:false}, apps:[],
+    wifey:{draftName:'', look:'0', overlayOk:false},
     voice:{listening:false, base:''},
     git:{}, addMenu:false, pickedModel:null, engine:{installed:false}
   };
@@ -68,11 +68,13 @@
     try { const initLang = appLanguage(); if (window.I18N) I18N.setLanguage(initLang); } catch (e) {}
     S.agent.on = !!S.settings.agent;
     renderAgentToggle();
-    S.wifey.on = !!S.settings.wifey;
-    if (S.wifey.on) { S.agent.on = false; renderAgentToggle(); }
-    renderWifeyToggle();
-    // Cache launchable app names so "open WhatsApp" answers instantly.
-    setTimeout(() => { try { S.apps = jcall('listApps') || []; } catch (e) {} }, 1200);
+    // Keep saved wifey companions on screen when the app opens.
+    setTimeout(() => {
+      try {
+        const shown = (S.settings.wifeyes || []).filter(w => w && w.shown);
+        if (shown.length && jcall('hasOverlayPermission')) call('syncWifeyes');
+      } catch (e) {}
+    }, 900);
     // Default theme: if the settings say bgImage="1" but no background is set
     // yet, load the bundled default theme image.
     if (S.settings.bgImage === '1') {
@@ -116,7 +118,7 @@
       fontSize:14, tabSize:4, temp:0.7, topP:0.9, maxTokens:512, systemPrompt:'', template:'auto', persona:'builder',
       modelPath:'', ctx:4096, threads:4, liveReload:true, sidebar:true,
       imageBackend:'auto', focus:false, imageModelPath:'', imageThreads:10, agent:false, speakReplies:false,
-      wifey:false, wifeyAllowed:[], ttsVoice:'',
+      wifeyAllowed:[], wifeyes:[], wifeySpeak:true, ttsVoice:'',
       language:(window.I18N ? I18N.detect() : 'en')
     }, S.settings||{});
     if (window.I18N) {
@@ -152,7 +154,6 @@
     $('#attachBtn').onclick = openAttachSheet;
     $('#newChatBtn').onclick = newChat;
     $('#agentToggle').onclick = toggleAgent;
-    $('#wifeyToggle').onclick = toggleWifey;
     $('#chatBackBtn').onclick = () => go('chatlist');
     $('#chatListSearch').oninput = renderChatList;
     $('#importSkillBtn').onclick = () => promptGithubImport('skill');
@@ -268,6 +269,7 @@
     if (screen === 'image') { setTimeout(loadImageStudio, 150); }
     if (screen === 'minecraft') { loadMc(); renderMinecraft(); }
     if (screen === 'mcchat') { renderMcChatActive(); }
+    if (screen === 'wifey') renderWifey();
     if (screen === 'settings') renderSettings();
     if (screen === 'git') refreshGitSummary();
     if (screen === 'preview') { $('#previewPath').value = S.previewPath || (S.settings.workspace+'/index.html'); if (!$('#previewFrame').src || $('#previewFrame').src==='about:blank') loadPreview($('#previewPath').value); }
@@ -299,6 +301,7 @@
     renderCatalog();
     renderDownloads();
     renderMinecraft();
+    renderWifey();
     renderFiles();
     renderTree();
     renderTerm();
@@ -2098,10 +2101,6 @@
     if (S.mc.generating) { toast('The Minecraft chat is still replying'); return; }
     const text = $('#chatInput').value.trim();
     if (!text) return;
-    if (S.wifey.on && tryInstantApp(text)) {
-      $('#chatInput').value = ''; autosizeChat(); localStorage.removeItem('vs_draft');
-      return;
-    }
     if (!S.server.running) { toast('Load a model first (Models tab)'); go('models'); return; }
     call('stopSpeak');
     if (toolsActive()) { S.agent.running = true; S.agent.stopped = false; S.agent.steps = 0; }
@@ -2222,9 +2221,7 @@
     // Cap persona/user instructions and optional open-file context.
     const baseCap = Math.max(180, Math.floor(promptBudget * 0.18));
     sys = clipTokens(sys, baseCap);
-    if (S.wifey.on) {
-      sys += '\n\n' + wifeyManual();
-    } else if (S.agent.on) {
+    if (S.agent.on) {
       // After a tool result the agent loop must keep its tool manual even if
       // the result text is short or has no task keyword (e.g. "(empty folder)").
       const continuing = S.agent.running && /^\[Tool result\]/.test(String(userText || ''));
@@ -2347,38 +2344,12 @@
   }
   function toggleAgent() {
     S.agent.on = !S.agent.on;
-    if (S.agent.on) {
-      S.wifey.on = false;
-      renderWifeyToggle();
-      saveSettings({agent: true, wifey: false});
-    } else {
-      saveSettings({agent: false});
-    }
+    saveSettings({agent: S.agent.on});
     if (!S.agent.on) { S.agent.running = false; S.agent.stopped = true; }
     renderAgentToggle();
     toast(S.agent.on ? 'Agent mode ON — the model can use files, shell and downloads' : 'Agent mode OFF');
   }
-  function renderWifeyToggle() {
-    const b = $('#wifeyToggle'); if (!b) return;
-    b.textContent = 'Wifey: ' + (S.wifey.on ? 'ON' : 'OFF');
-    b.classList.toggle('on', !!S.wifey.on);
-  }
-  function toggleWifey() {
-    S.wifey.on = !S.wifey.on;
-    if (S.wifey.on) {
-      S.agent.on = false;
-      S.agent.running = false; S.agent.stopped = true;
-      renderAgentToggle();
-      saveSettings({wifey: true, agent: false});
-      toast('Wifey Material ON — say “open WhatsApp” and she opens it instantly');
-      try { S.apps = jcall('listApps') || S.apps; } catch (e) {}
-    } else {
-      saveSettings({wifey: false});
-      toast('Wifey Material OFF');
-    }
-    renderWifeyToggle();
-  }
-  function toolsActive() { return !!(S.agent.on || S.wifey.on); }
+  function toolsActive() { return !!S.agent.on; }
   // Agent mode should only use tools for real tasks. Greetings and casual
   // chat must get a normal answer instead of a file/shell loop. Task words
   // include all UI languages so non-English requests still trigger tools.
@@ -2422,88 +2393,6 @@
       + 'TERMINAL: ' + term;
   }
 
-  function wifeyManual() {
-    return 'YOU ARE WIFEY MATERIAL: a warm, playful, fast offline companion living on the user\'s phone.\n'
-      + 'RULES:\n'
-      + '- Reply in 1-3 short sentences. Friendly, confident, a little playful. No long lectures.\n'
-      + '- You can open apps on this phone. Use the openApp tool ONLY when the user asks to open, launch or start an app.\n'
-      + '- For everything else answer directly with NO tool block.\n'
-      + '- Reply with AT MOST ONE tool call, formatted EXACTLY as one fenced block:\n'
-      + '```tool\n{"tool":"openApp","name":"WhatsApp"}\n```\n'
-      + '- Tools: openApp{name} | listApps{}\n'
-      + '- After a tool result, reply with one short sentence.\n'
-      + '- Never open banking, payment or system settings apps unless the user clearly asks.\n'
-      + '- Keep code, commands and app names unchanged.';
-  }
-
-  function cleanAppQuery(q) {
-    return String(q || '').trim()
-      .replace(/^(the|a|an)\s+/i, '')
-      .replace(/\s+(app|application|please|for me|now|real quick)$/i, '')
-      .replace(/[.!?。！？]+$/, '').trim();
-  }
-
-  const APP_OPEN_VERBS = /^(open|launch|start|run|abre|abrir|inicia|iniciar|lanza|lanzar|abra|inicie|ouvre|ouvrir|lance|lancer|öffne|oeffne|starte|starten|öffnen|apri|aprire|avvia|avviare|aç|açmak|başlat|başlatmak|buka|jalankan|открой|открыть|запусти|запустить|otwórz|uruchom|खोलो|खोल|चलाओ|চালাও|খোলো|افتح|شغل|کھولو|چلائیں|باز کن|اجرا|打开|启动|開いて|起動|열어|실행|เปิด|รัน|mở|chạy)\b/i;
-
-  function parseAppIntent(text) {
-    const raw = String(text || '').trim();
-    if (!raw) return null;
-    const m = raw.match(APP_OPEN_VERBS);
-    if (m) {
-      const q = cleanAppQuery(raw.slice(m[0].length));
-      if (q) {
-        const r = jcall('findApp', q);
-        if (r && r.ok) return r;
-      }
-    }
-    // Short messages like just "WhatsApp" also open the app.
-    if (raw.length <= 28 && !/[?？؟]/.test(raw)) {
-      const lower = raw.toLowerCase();
-      let best = null;
-      const apps = Array.isArray(S.apps) ? S.apps : [];
-      for (const a of apps) {
-        const n = String(a.name || '').toLowerCase();
-        if (n.length < 3) continue;
-        const re = new RegExp('(^|[^\\p{L}\\p{N}])' + n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '($|[^\\p{L}\\p{N}])', 'iu');
-        if (re.test(lower) && (!best || n.length > String(best.name).length)) best = a;
-      }
-      if (best) return {ok: true, name: best.name, pkg: best.pkg};
-    }
-    return null;
-  }
-
-  function wifeyOpenApp(app) {
-    if (!app || !app.pkg) return {ok: false, error: 'App not found'};
-    const allowed = Array.isArray(S.settings.wifeyAllowed) ? S.settings.wifeyAllowed.slice() : [];
-    if (allowed.indexOf(app.pkg) < 0) {
-      const ok = confirm(T('Open ' + app.name + '?') + '\n\n' + T('Wifey Material will remember this app and open it instantly next time.'));
-      if (!ok) return {ok: false, denied: true, name: app.name, pkg: app.pkg};
-      allowed.push(app.pkg);
-      S.settings.wifeyAllowed = allowed;
-      saveSettings({wifeyAllowed: allowed});
-    }
-    const r = jcall('launchApp', app.pkg) || {};
-    if (r && r.ok) return {ok: true, name: r.name || app.name, pkg: app.pkg};
-    return {ok: false, name: app.name, pkg: app.pkg, error: (r && r.error) || 'could not open app'};
-  }
-
-  // Instant path: opening an app must not wait for the local model.
-  function tryInstantApp(text) {
-    if (!S.wifey.on) return false;
-    const app = parseAppIntent(text);
-    if (!app || !app.ok) return false;
-    const r = wifeyOpenApp(app);
-    S.messages.push({role: 'user', content: text, ts: now()});
-    let reply;
-    if (r.ok) reply = '**' + esc(T('Opening ' + r.name)) + '**';
-    else if (r.denied) reply = esc(T('Okay, I won\'t open ' + r.name + '.'));
-    else reply = esc(T('I couldn\'t open ' + r.name + ': ' + (r.error || 'unknown error')));
-    S.messages.push({role: 'assistant', content: reply, ts: now()});
-    saveChat(); renderChat();
-    if (S.settings.speakReplies) call('speak', r.ok ? T('Opening ' + r.name) : T('I could not open ' + r.name));
-    return true;
-  }
-
   function parseToolCall(content) {
     const s = String(content || '');
     const fence = s.indexOf('```tool');
@@ -2527,8 +2416,6 @@
     if (c.tool === 'readFile' || c.tool === 'listDir') return c.tool + ': ' + String(c.path || '');
     if (c.tool === 'writeFile') return 'writeFile: ' + String(c.path || '');
     if (c.tool === 'download') return 'download: ' + String(c.name || c.url || '');
-    if (c.tool === 'openApp') return 'openApp: ' + String(c.name || c.app || '');
-    if (c.tool === 'listApps') return 'listApps';
     return c.tool;
   }
   function agentExecAsync(command, cwd) {
@@ -2576,21 +2463,7 @@
         call('startDownload', url, name, String(c.kind || ''));
         return 'download started for ' + name + ' (watch the downloads panel; it will appear in Models when done)';
       }
-      if (tool === 'openApp') {
-        const name = String(c.name || c.app || '').trim();
-        if (!name) return 'ERROR: openApp needs an app name.';
-        const found = jcall('findApp', name) || {};
-        if (!found.ok) return 'ERROR: ' + (found.error || ('I could not find an app named ' + name + '.'));
-        const r = wifeyOpenApp(found);
-        if (r.denied) return 'USER DENIED opening ' + found.name + '. Do not retry it.';
-        return r.ok ? 'Opened ' + r.name + '.' : 'ERROR: ' + (r.error || 'could not open app');
-      }
-      if (tool === 'listApps') {
-        let apps = Array.isArray(S.apps) ? S.apps : [];
-        if (!apps.length) { const got = jcall('listApps'); if (Array.isArray(got)) { apps = got; S.apps = got; } }
-        return apps.slice(0, 60).map(a => a.name).join(', ') || '(no apps found)';
-      }
-      return 'ERROR: unknown tool "' + tool + '". Valid tools: shell, listDir, readFile, writeFile, download, openApp, listApps.';
+      return 'ERROR: unknown tool "' + tool + '". Valid tools: shell, listDir, readFile, writeFile, download.';
     } catch (e) {
       return 'ERROR running tool: ' + (e && e.message ? e.message : e);
     }
@@ -3175,6 +3048,179 @@
   }
 
   // ---------- settings ----------
+  // ---------- Wifey (floating companions) ----------
+  const WIFEY_LOOKS = [
+    {id:'0', body:'#FFF7FB', line:'#E8CFE0', accent:'#FF5C8A', blush:'#FF9FBF'},
+    {id:'1', body:'#FFE4EF', line:'#F3AFC8', accent:'#FF4D7D', blush:'#FF7FA8'},
+    {id:'2', body:'#FFD9D9', line:'#E89999', accent:'#E63946', blush:'#FF8C8C'},
+    {id:'3', body:'#EFE3FF', line:'#C4A7F0', accent:'#8B5CF6', blush:'#CBA9FF'},
+    {id:'4', body:'#DFF8F0', line:'#9ADFCB', accent:'#10B981', blush:'#7EDDBB'}
+  ];
+  function wifeyLook(id) {
+    return WIFEY_LOOKS.find(l => l.id === String(id)) || WIFEY_LOOKS[0];
+  }
+  function wifeyAvatar(lookId) {
+    const l = wifeyLook(lookId);
+    return `<svg viewBox="0 0 80 92" aria-hidden="true">
+      <ellipse cx="40" cy="85" rx="22" ry="5" fill="rgba(0,0,0,.22)"/>
+      <path d="M14 82V36c0-13 11-24 26-24s26 11 26 24v46l-6.5-4-6.5 4-6.5-4-6.5 4-6.5-4-6.5 4-6.5-4-6.5 4Z" fill="${l.body}" stroke="${l.line}" stroke-width="2.2" stroke-linejoin="round"/>
+      <path d="M54 15c-7-1-12 6-8 11 9-1 14-6 8-11Z" fill="${l.accent}"/>
+      <path d="M55 15c7-1 12 6 8 11-9-1-14-6-8-11Z" fill="${l.accent}"/>
+      <circle cx="55" cy="15" r="3" fill="${l.accent}"/>
+      <circle cx="24" cy="46" r="4.5" fill="${l.blush}" opacity=".65"/>
+      <circle cx="56" cy="46" r="4.5" fill="${l.blush}" opacity=".65"/>
+      <ellipse cx="31" cy="39" rx="3.2" ry="4.6" fill="#2b1b2d"/>
+      <ellipse cx="49" cy="39" rx="3.2" ry="4.6" fill="#2b1b2d"/>
+      <circle cx="32.2" cy="37.4" r="1" fill="#fff"/>
+      <circle cx="50.2" cy="37.4" r="1" fill="#fff"/>
+      <path d="M35 52c3 3.2 7 3.2 10 0" fill="none" stroke="#2b1b2d" stroke-width="2.1" stroke-linecap="round"/>
+    </svg>`;
+  }
+  function getWifeyes() {
+    return Array.isArray(S.settings.wifeyes) ? S.settings.wifeyes.filter(w => w && w.id) : [];
+  }
+  function persistWifeyes(list) {
+    S.settings.wifeyes = list;
+    saveSettings({wifeyes: list});
+    try { call('syncWifeyes'); } catch (e) {}
+  }
+  function renderWifey() {
+    const box = $('#wifeyBody'); if (!box) return;
+    S.wifey.overlayOk = !!jcall('hasOverlayPermission');
+    const list = getWifeyes();
+    const shown = list.filter(w => w.shown).length;
+    const look = String(S.wifey.look || '0');
+    box.innerHTML = `
+      <div class="wifey-hero">
+        <div>
+          <h2>Wifey</h2>
+          <p>Create wifey companions that stay on your screen like a pet. Tap one to chat — she can talk with you and open any app on your phone.</p>
+        </div>
+        <div class="row" style="display:flex;gap:8px;flex-wrap:wrap">
+          <span class="pill">${shown} on screen</span>
+          <span class="pill">${list.length} wifeyes</span>
+        </div>
+      </div>
+
+      ${!S.wifey.overlayOk ? `
+      <div class="setting-card wifey-perm">
+        <h3>Allow display over other apps</h3>
+        <p>Wifey needs this permission to stay on your screen while you use other apps.</p>
+        <div class="setting-row">
+          <div><label>Overlay permission</label><span class="hint">Tap Allow, then turn on VenomStudio in the list.</span></div>
+          <div class="control"><button class="primary-btn" id="wifeyPermBtn">Allow</button></div>
+        </div>
+      </div>` : ''}
+
+      <div class="setting-card">
+        <h3>New Wifey</h3>
+        <p>Give her a name and style. She will appear on your screen right away.</p>
+        <div class="wifey-form">
+          <label class="field-label">Name</label>
+          <input id="wifeyName" type="text" maxlength="24" placeholder="e.g. Lily" spellcheck="false" value="${esc(S.wifey.draftName || '')}">
+          <label class="field-label">Look</label>
+          <div class="wifey-looks" id="wifeyLooks">
+            ${WIFEY_LOOKS.map(l => `<button class="wifey-look ${l.id === look ? 'active' : ''}" data-look="${l.id}" style="--w-accent:${l.accent}">${wifeyAvatar(l.id)}</button>`).join('')}
+          </div>
+          <button class="primary-btn" id="wifeyCreate"><svg class="ico"><use href="#i-plus"/></svg> Create Wifey</button>
+        </div>
+      </div>
+
+      <div class="setting-card">
+        <h3>Screen &amp; voice</h3>
+        <div class="setting-row">
+          <div><label>Speak replies aloud</label><span class="hint">Wifey reads her replies aloud in your selected app language.</span></div>
+          <div class="control"><label class="switch-label"><input type="checkbox" id="wifeySpeak" ${S.settings.wifeySpeak !== false ? 'checked' : ''}><span>On</span></label></div>
+        </div>
+      </div>
+
+      <div class="section-row"><h3>Your Wifeyes</h3><span>${list.length ? (shown + ' on screen') : ''}</span></div>
+      ${list.length ? `<div class="wifey-grid">${list.map(w => `
+        <div class="wifey-card ${w.shown ? 'onscreen' : ''}" data-id="${esc(w.id)}">
+          <div class="wifey-card-top">
+            <div class="wifey-face">${wifeyAvatar(w.look)}</div>
+            <div class="wifey-meta">
+              <strong>${esc(w.name)}</strong>
+              <span class="wifey-status">${w.shown ? 'On screen' : 'Hidden'}</span>
+            </div>
+          </div>
+          <div class="wifey-card-actions">
+            <button class="mini-btn" data-wifey-talk="${esc(w.id)}" title="Talk with her"><svg class="ico"><use href="#i-chat"/></svg> Talk</button>
+            <button class="mini-btn" data-wifey-toggle="${esc(w.id)}">${w.shown ? 'Hide' : 'Show'}</button>
+            <button class="mini-btn danger" data-wifey-del="${esc(w.id)}" title="Delete"><svg class="ico"><use href="#i-trash"/></svg></button>
+          </div>
+        </div>`).join('')}</div>` : `
+      <div class="empty-models">
+        <svg class="ghost-big"><use href="#i-ghost"/></svg>
+        <h3>No wifey yet</h3>
+        <p>Create your first wifey above. She will stay on your screen and can open any app for you.</p>
+      </div>`}`;
+
+    const nameInp = $('#wifeyName');
+    if (nameInp) nameInp.oninput = () => { S.wifey.draftName = nameInp.value; };
+    $$('#wifeyLooks .wifey-look').forEach(b => { b.onclick = () => { S.wifey.look = b.dataset.look; renderWifey(); }; });
+    const createBtn = $('#wifeyCreate');
+    if (createBtn) createBtn.onclick = createWifey;
+    const permBtn = $('#wifeyPermBtn');
+    if (permBtn) permBtn.onclick = () => { call('requestOverlayPermission'); };
+    const speakChk = $('#wifeySpeak');
+    if (speakChk) speakChk.onchange = e => { S.settings.wifeySpeak = e.target.checked; saveSettings({wifeySpeak: e.target.checked}); };
+    $$('#wifeyBody [data-wifey-talk]').forEach(b => { b.onclick = () => talkToWifey(b.dataset.wifeyTalk); });
+    $$('#wifeyBody [data-wifey-toggle]').forEach(b => { b.onclick = () => toggleWifeyShown(b.dataset.wifeyToggle); });
+    $$('#wifeyBody [data-wifey-del]').forEach(b => { b.onclick = () => deleteWifey(b.dataset.wifeyDel); });
+  }
+  function createWifey() {
+    const inp = $('#wifeyName');
+    const raw = String(inp ? inp.value : (S.wifey.draftName || '')).trim().slice(0, 24);
+    const name = raw || 'Wifey';
+    const look = String(S.wifey.look || '0');
+    const list = getWifeyes();
+    list.push({ id: uid(), name, look, shown: true });
+    S.wifey.draftName = '';
+    S.wifey.look = '0';
+    const overlayOk = !!jcall('hasOverlayPermission');
+    persistWifeyes(list);
+    toast(overlayOk
+      ? T('Wifey created — she is on your screen now')
+      : T('Wifey created — allow display over other apps to show her on screen'));
+    renderWifey();
+  }
+  function toggleWifeyShown(id) {
+    let nowShown = false;
+    const list = getWifeyes().map(w => {
+      if (w.id !== id) return w;
+      nowShown = !w.shown;
+      return Object.assign({}, w, { shown: nowShown });
+    });
+    persistWifeyes(list);
+    renderWifey();
+    if (nowShown && !jcall('hasOverlayPermission')) {
+      toast(T('Allow display over other apps first'));
+      call('requestOverlayPermission');
+    }
+  }
+  function deleteWifey(id) {
+    const w = getWifeyes().find(x => x.id === id);
+    if (!w) return;
+    if (!confirm(T('Delete this wifey?') + '\n' + w.name)) return;
+    persistWifeyes(getWifeyes().filter(x => x.id !== id));
+    renderWifey();
+  }
+  function talkToWifey(id) {
+    const w = getWifeyes().find(x => x.id === id);
+    if (!w) return;
+    if (!jcall('hasOverlayPermission')) {
+      toast(T('Allow display over other apps first'));
+      call('requestOverlayPermission');
+      return;
+    }
+    if (!w.shown) {
+      persistWifeyes(getWifeyes().map(x => x.id === id ? Object.assign({}, x, { shown: true }) : x));
+    }
+    call('openWifeyChat', id);
+    renderWifey();
+  }
+
   function renderSettings() {
     const s = S.settings;
     const langOpts = (window.I18N ? I18N.languages : [{code:'en',label:'English'}]).map(l =>
@@ -3253,7 +3299,7 @@
 
       <div class="setting-card">
         <h3>About</h3>
-        <p>VenomStudio 1.9.3 · offline AI coding studio for Android.</p>
+        <p>VenomStudio 1.9.4 · offline AI coding studio for Android.</p>
         <div class="setting-row"><div><label>Privacy</label><span class="hint">No cloud AI. No account. No token limits. Model files stay on your device.</span></div></div>
         <div class="setting-row"><div><label>Reset onboarding</label><span class="hint">Show the setup flow again.</span></div><div class="control"><button class="ghost-btn" id="resetOb">Reset</button></div></div>
       </div>`;
@@ -4154,6 +4200,16 @@
         case 'onboardingReset':
           showOnboarding(0);
           break;
+        case 'resumed': {
+          const wasOk = !!S.wifey.overlayOk;
+          S.wifey.overlayOk = !!e.overlay;
+          if (S.screen === 'wifey') renderWifey();
+          if (S.wifey.overlayOk) {
+            const shown = getWifeyes().filter(w => w.shown);
+            if (shown.length && !wasOk) { try { call('syncWifeyes'); } catch (err) {} }
+          }
+          break;
+        }
       }
     }
   };
