@@ -910,6 +910,57 @@ pub extern "system" fn Java_ai_venomstudio_RustCore_nativeClampThreads(_env: JNI
 #[no_mangle]
 pub extern "system" fn Java_ai_venomstudio_RustCore_nativeClampMaxTokens(_env: JNIEnv, _class: JClass, v: i32, def: i32) -> i32 { clamp_max_tokens(v, def) }
 
+// MediaTek GED exposes GPU load / DVFS frequency through the /proc/ged ioctl.
+// Its SELinux label (proc_ged) explicitly allows ordinary apps to open it and
+// issue the GED bridge ioctls, so this works without root or sysfs access.
+#[repr(C)]
+struct GedBridgePackage {
+    ui32_function_id: u32,
+    i32_size: i32,
+    pv_param_in: *mut core::ffi::c_void,
+    i32_in_buffer_size: i32,
+    pv_param_out: *mut core::ffi::c_void,
+    i32_out_buffer_size: i32,
+}
+
+fn ged_query(query_type: i32) -> Option<i64> {
+    use std::fs::File;
+    use std::os::fd::AsRawFd;
+
+    extern "C" {
+        fn ioctl(fd: i32, request: u64, ...) -> i32;
+    }
+
+    // _IOWR('g', GED_BRIDGE_COMMAND_QUERY_INFO=5, struct GED_BRIDGE_PACKAGE).
+    // The package is 40 bytes on 64-bit; newer GED kernels require the function
+    // id field to equal the full ioctl request, older ones only read its low
+    // command number, so the same value works for both.
+    const GED_QUERY_INFO_IOCTL: u64 = 0xC028_6705;
+    let file = File::open("/proc/ged").ok()?;
+    let mut input = query_type;
+    let mut output: u64 = 0;
+    let mut pkg = GedBridgePackage {
+        ui32_function_id: GED_QUERY_INFO_IOCTL as u32,
+        i32_size: std::mem::size_of::<GedBridgePackage>() as i32,
+        pv_param_in: &mut input as *mut i32 as *mut core::ffi::c_void,
+        i32_in_buffer_size: std::mem::size_of::<i32>() as i32,
+        pv_param_out: &mut output as *mut u64 as *mut core::ffi::c_void,
+        i32_out_buffer_size: std::mem::size_of::<u64>() as i32,
+    };
+    let rc = unsafe { ioctl(file.as_raw_fd(), GED_QUERY_INFO_IOCTL, &mut pkg as *mut GedBridgePackage) };
+    if rc != 0 { return None; }
+    Some(output as i64)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_ai_venomstudio_RustCore_nativeGedQuery(
+    _env: JNIEnv,
+    _class: JClass,
+    query_type: i32,
+) -> i64 {
+    ged_query(query_type).unwrap_or(i64::MIN)
+}
+
 #[no_mangle]
 pub extern "system" fn Java_ai_venomstudio_RustCore_hfParseSearch(
     mut env: JNIEnv,

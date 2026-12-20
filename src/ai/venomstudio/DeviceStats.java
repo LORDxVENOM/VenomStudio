@@ -33,7 +33,8 @@ import java.util.Map;
  * network, no root and no cloud calls. The same sources desktop-style Android
  * performance overlays use are tried in order:
  *   CPU  - /proc/stat aggregate + per-core deltas, cpufreq fallback
- *   GPU  - KGSL / Mali / Panfrost / MediaTek GED / devfreq busy or load nodes
+ *   GPU  - KGSL / Mali / Panfrost / MediaTek GED / devfreq busy or load nodes,
+ *          plus MediaTek's /proc/ged GED ioctl when sysfs is SELinux-restricted
  *   RAM  - ActivityManager.MemoryInfo + /proc/meminfo swap
  *   VRAM - KGSL / DRM VRAM nodes when the kernel exposes them
  *   Temp - thermal_zone* (ranked by type) plus direct GPU temp nodes
@@ -538,6 +539,10 @@ public final class DeviceStats {
             }
             if (pct >= 0) return pct;
         }
+        // MediaTek GED: /proc/ged is readable by the app SELinux domain even
+        // when sysfs_ged nodes are denied. Query BRIDGE QUERY_INFO -> GED_LOADING.
+        long ged = RustCore.gedQuery(0, -1L);
+        if (ged >= 0L && ged <= 100L) return (int) ged;
         return -1;
     }
 
@@ -568,6 +573,12 @@ public final class DeviceStats {
             if (raw >= 1_000_000L) mhz = raw / 1_000_000L;
             else if (raw >= 10_000L) mhz = raw / 1_000L;
             else mhz = raw;
+            if (mhz >= 1L && mhz <= 3000L) return (int) mhz;
+        }
+        // MediaTek GED current GPU frequency in kHz (query type GED_CUR_FREQ=5).
+        long gedKhz = RustCore.gedQuery(5, -1L);
+        if (gedKhz > 0L) {
+            long mhz = gedKhz / 1000L;
             if (mhz >= 1L && mhz <= 3000L) return (int) mhz;
         }
         return -1;

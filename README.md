@@ -39,6 +39,8 @@ no token limits: everything runs on your phone.
   UI FPS and thermal status, all read locally from Android and `/proc`.
   Includes a history graph and an optional draggable floating HUD over
   other apps (tap to expand CPU/GPU/RAM details and a live sparkline).
+  On MediaTek phones GPU load and clock come from the GED `/proc/ged`
+  bridge when `sysfs_ged` nodes are blocked by SELinux.
   Nothing leaves the device; sensors the OS does not expose show “—”
 - **Image Studio** — single-file diffusion GGUFs (SD 1.5/2.x/SDXL…),
   Vulkan/OpenCL acceleration, "Recommended for this device"

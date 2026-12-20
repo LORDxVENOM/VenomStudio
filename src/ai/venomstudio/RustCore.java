@@ -47,6 +47,7 @@ public final class RustCore {
     public static native int nativeClampCtx(int v);
     public static native int nativeClampThreads(int v);
     public static native int nativeClampMaxTokens(int v, int def);
+    public static native long nativeGedQuery(int queryType);
     public static native String hfParseSearch(String json);
     public static native String hfParseFiles(String json, String modelId);
 
@@ -164,4 +165,13 @@ public final class RustCore {
     public static int clampCtx(int v, int fallback) { if (!LOADED) return fallback; try { return nativeClampCtx(v); } catch (Throwable e) { return fallback; } }
     public static int clampThreads(int v, int fallback) { if (!LOADED) return fallback; try { return nativeClampThreads(v); } catch (Throwable e) { return fallback; } }
     public static int clampMaxTokens(int v, int def, int fallback) { if (!LOADED) return fallback; try { return nativeClampMaxTokens(v, def); } catch (Throwable e) { return fallback; } }
+
+    /** MediaTek GED bridge query (0 load %, 5 current kHz); fallback if unavailable. */
+    public static long gedQuery(int queryType, long fallback) {
+        if (!LOADED) return fallback;
+        try {
+            long v = nativeGedQuery(queryType);
+            return v == Long.MIN_VALUE ? fallback : v;
+        } catch (Throwable e) { return fallback; }
+    }
 }
