@@ -58,6 +58,7 @@
     linux:{installed:false, mode:'android', busy:false},
     agent:{on:false, running:false, stopped:false, steps:0}, _agentPending:{},
     wifey:{draftName:'', look:'0', size:100, image:'', overlayOk:false},
+    monitor:{data:null, hist:{cpu:[], gpu:[], ram:[]}, timer:null, rafActive:false, frames:0, fpsAt:0, fps:0, overlayOk:false, coreShown:-1},
     voice:{listening:false, base:''},
     git:{}, addMenu:false, pickedModel:null, engine:{installed:false}
   };
@@ -256,6 +257,7 @@
 
   function closeSidebar(){ $('#sidebar').classList.remove('open'); $('#scrim').classList.remove('show'); }
   function go(screen) {
+    if (screen !== 'monitor') { try { monitorStop(); } catch (e) {} }
     S.screen = screen;
     $$('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.screen === screen));
     $$('.screen').forEach(s => s.classList.toggle('active', s.id === 'screen-' + screen));
@@ -270,6 +272,7 @@
     if (screen === 'minecraft') { loadMc(); renderMinecraft(); }
     if (screen === 'mcchat') { renderMcChatActive(); }
     if (screen === 'wifey') renderWifey();
+    if (screen === 'monitor') { renderMonitor(); monitorStart(); }
     if (screen === 'settings') renderSettings();
     if (screen === 'git') refreshGitSummary();
     if (screen === 'preview') { $('#previewPath').value = S.previewPath || (S.settings.workspace+'/index.html'); if (!$('#previewFrame').src || $('#previewFrame').src==='about:blank') loadPreview($('#previewPath').value); }
@@ -3085,6 +3088,267 @@
     saveSettings({wifeyes: list});
     try { call('syncWifeyes'); } catch (e) {}
   }
+  // ---------- Device Monitor (local CPU / GPU / RAM telemetry) ----------
+  function monitorStop() {
+    try { if (S.monitor && S.monitor.timer) { clearInterval(S.monitor.timer); S.monitor.timer = null; } } catch (e) {}
+  }
+  function monitorStart() {
+    monitorStop();
+    S.monitor.timer = setInterval(monitorTick, 1000);
+    monitorTick();
+    if (!S.monitor.rafActive) {
+      S.monitor.rafActive = true;
+      S.monitor.fpsAt = 0; S.monitor.frames = 0;
+      requestAnimationFrame(monitorFpsLoop);
+    }
+  }
+  function monitorFpsLoop(ts) {
+    if (S.screen !== 'monitor') { S.monitor.rafActive = false; return; }
+    const m = S.monitor;
+    if (!m.fpsAt) { m.fpsAt = ts; m.frames = 0; }
+    m.frames++;
+    const dt = ts - m.fpsAt;
+    if (dt >= 1000) {
+      m.fps = Math.round(m.frames * 1000 / dt);
+      m.frames = 0; m.fpsAt = ts;
+      const el = $('#monFps'); if (el) el.textContent = String(m.fps);
+    }
+    requestAnimationFrame(monitorFpsLoop);
+  }
+  function monitorTick() {
+    if (S.screen !== 'monitor') { monitorStop(); return; }
+    let d = null;
+    try { d = jcall('monitorSnapshot'); } catch (e) { d = null; }
+    if (!d || typeof d !== 'object') return;
+    S.monitor.data = d;
+    const h = S.monitor.hist;
+    const pv = (v) => (typeof v === 'number' && isFinite(v) && v >= 0) ? Math.max(0, Math.min(100, Math.round(v))) : -1;
+    h.cpu.push(pv(d.cpuPercent)); h.gpu.push(pv(d.gpuPercent)); h.ram.push(pv(d.ramPercent));
+    for (const k of ['cpu','gpu','ram']) if (h[k].length > 60) h[k].shift();
+    monitorRenderValues(d);
+  }
+  function monitorSpark(arr) {
+    const n = arr.length, off = 60 - n, out = [];
+    for (let i = 0; i < n; i++) {
+      const v = arr[i]; if (v < 0) continue;
+      const x = ((off + i) / 59) * 300;
+      const y = 96 - (v / 100) * 96;
+      out.push(x.toFixed(1) + ',' + y.toFixed(1));
+    }
+    return out.join(' ');
+  }
+  function monitorHudRefresh() {
+    const btn = $('#monHudBtn'), st = $('#monHudState'), stTxt = $('#monHudStateTxt');
+    if (!btn || !st || !stTxt) return;
+    const wanted = jcall('isMonitorHudEnabled') === true;
+    const ok = jcall('hasOverlayPermission') === true;
+    S.monitor.overlayOk = ok;
+    const active = wanted && ok;
+    btn.textContent = active ? T('Turn off') : T('Turn on');
+    btn.classList.toggle('on', active);
+    st.classList.toggle('on', active);
+    st.classList.toggle('warn', wanted && !ok);
+    stTxt.textContent = active ? T('On') : (wanted ? T('Overlay permission needed') : T('Off'));
+  }
+  function fmtGB(b) {
+    if (typeof b !== 'number' || !isFinite(b) || b <= 0) return '—';
+    return (b / 1073741824).toFixed(b >= 10737418240 ? 1 : 2) + ' GB';
+  }
+  function fmtRate(bps) {
+    if (typeof bps !== 'number' || !isFinite(bps) || bps < 0) return '—';
+    if (bps < 1024) return Math.round(bps) + ' B/s';
+    if (bps < 1048576) return (bps / 1024).toFixed(bps < 10240 ? 1 : 0) + ' KB/s';
+    return (bps / 1048576).toFixed(1) + ' MB/s';
+  }
+  function fmtClock(mhz) {
+    if (typeof mhz !== 'number' || !isFinite(mhz) || mhz <= 0) return '—';
+    return mhz + ' MHz';
+  }
+  function fmtTemp(c) {
+    if (typeof c !== 'number' || !isFinite(c) || c <= 0) return '—';
+    return c + ' °C';
+  }
+  function fmtUptime(sec) {
+    if (typeof sec !== 'number' || sec < 0) return '—';
+    const d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60);
+    const hh = String(h).padStart(2, '0'), mm = String(m).padStart(2, '0');
+    return d > 0 ? (d + 'd ' + hh + ':' + mm) : (hh + ':' + mm);
+  }
+  function monitorRenderValues(d) {
+    const set = (id, text) => { const el = $('#' + id); if (el) el.textContent = text; };
+    const setSub = (id, text) => { const el = $('#' + id); if (el) el.textContent = text; };
+    const num = (v) => (typeof v === 'number' && isFinite(v)) ? v : null;
+    const pct = (v) => { const n = num(v); return n == null || n < 0 ? null : Math.round(n); };
+    const ring = (ringId, valId, p) => {
+      const r = $('#' + ringId), v = $('#' + valId);
+      const n = pct(p);
+      if (r) r.style.setProperty('--p', String(n == null ? 0 : n));
+      if (v) v.textContent = n == null ? '—' : (n + '%');
+    };
+    const cpuP = pct(d.cpuPercent), gpuP = pct(d.gpuPercent), ramP = pct(d.ramPercent);
+    ring('monCpuRing', 'monCpuVal', cpuP);
+    ring('monGpuRing', 'monGpuVal', gpuP);
+    ring('monRamRing', 'monRamVal', ramP);
+    const cSub = [fmtClock(d.cpuClockMhz), fmtTemp(d.cpuTempC)].filter(x => x !== '—');
+    setSub('monCpuSub', cSub.length ? cSub.join(' · ') : '—');
+    const gSub = [fmtClock(d.gpuClockMhz), fmtTemp(d.gpuTempC)].filter(x => x !== '—');
+    setSub('monGpuSub', gSub.length ? gSub.join(' · ') : '—');
+    const ramTot = num(d.ramTotal) || 0, ramUsed = num(d.ramUsed) || 0;
+    setSub('monRamSub', ramTot > 0 ? (fmtGB(ramUsed) + ' / ' + fmtGB(ramTot)) : '—');
+    // history chart
+    const line = (id, arr) => { const el = $('#' + id); if (el) el.setAttribute('points', monitorSpark(arr)); };
+    line('monLineCpu', S.monitor.hist.cpu);
+    line('monLineGpu', S.monitor.hist.gpu);
+    line('monLineRam', S.monitor.hist.ram);
+
+    set('monCpuClock', fmtClock(d.cpuClockMhz));
+    set('monCpuTemp', fmtTemp(d.cpuTempC));
+    set('monGpuClock', fmtClock(d.gpuClockMhz));
+    set('monGpuTemp', fmtTemp(d.gpuTempC));
+    // VRAM
+    if (num(d.vramUsed) != null) {
+      const vu = d.vramUsed, vt = num(d.vramTotal);
+      set('monVram', vt ? (fmtGB(vu) + ' / ' + fmtGB(vt)) : fmtGB(vu));
+      setSub('monVramSub', vt ? Math.round(vu * 100 / vt) + '%' : T('Used by GPU'));
+    } else { set('monVram', '—'); setSub('monVramSub', T('Not exposed by this device')); }
+    // Swap
+    if (num(d.swapUsed) != null && num(d.swapTotal) != null && d.swapTotal > 0) {
+      set('monSwap', fmtGB(d.swapUsed) + ' / ' + fmtGB(d.swapTotal));
+      setSub('monSwapSub', Math.round(d.swapUsed * 100 / d.swapTotal) + '%');
+    } else { set('monSwap', '—'); setSub('monSwapSub', T('Not exposed by this device')); }
+    // Battery
+    const bp = pct(d.batteryPercent);
+    set('monBat', bp == null ? '—' : (bp + '%'));
+    const bst = String(d.batteryStatus || '');
+    setSub('monBatSub', bst === 'charging' ? T('Charging') : bst === 'full' ? T('Full') : bst === 'discharging' ? T('Discharging') : '—');
+    set('monPower', num(d.batteryWatts) != null ? (Number(d.batteryWatts).toFixed(1) + ' W') : '—');
+    setSub('monPowerSub', num(d.batteryVoltageMv) != null ? ((d.batteryVoltageMv / 1000).toFixed(2) + ' V') : '—');
+    set('monBatTemp', fmtTemp(d.batteryTempC));
+    // Network
+    if (num(d.netDownBps) != null) {
+      set('monNet', '↓ ' + fmtRate(d.netDownBps));
+      setSub('monNetSub', '↑ ' + fmtRate(d.netUpBps == null ? 0 : d.netUpBps));
+    } else { set('monNet', '—'); setSub('monNetSub', '—'); }
+    // Display / FPS / thermal / uptime
+    set('monRefresh', num(d.refreshHz) ? (Number(d.refreshHz).toFixed(Number(d.refreshHz) % 1 ? 1 : 0) + ' Hz') : '—');
+    set('monFps', String(S.monitor.fps || 0));
+    set('monThermal', d.thermalStatus ? String(d.thermalStatus) : '—');
+    set('monUptime', fmtUptime(d.uptimeSec));
+    // Per-core rows
+    const cores = Array.isArray(d.cores) ? d.cores : [];
+    const box = $('#monCores');
+    if (box) {
+      if (S.monitor.coreShown !== cores.length) {
+        S.monitor.coreShown = cores.length;
+        box.innerHTML = cores.map((c, i) =>
+          `<div class="mon-core" id="monCore${i}"><div class="mon-core-top"><b>C${i}</b><span class="no-i18n" id="monCore${i}Txt">—</span></div><div class="mon-bar"><i id="monCore${i}Bar"></i></div></div>`).join('');
+        set('monCoreCount', String(cores.length) + ' ' + T('cores').toLowerCase());
+      }
+      cores.forEach((c, i) => {
+        const p = pct(c.pct), mhz = num(c.mhz);
+        set('monCore' + i + 'Txt', (p == null ? '—' : p + '%') + (mhz ? ' · ' + mhz + ' MHz' : ''));
+        const bar = $('#monCore' + i + 'Bar'); if (bar) bar.style.width = (p == null ? 0 : p) + '%';
+        const row = $('#monCore' + i); if (row) row.classList.toggle('hot', p != null && p >= 85);
+      });
+    }
+    set('monDevice', [d.device, d.android ? ('Android ' + d.android) : '', d.soc, d.gpuName].filter(Boolean).join(' · '));
+  }
+  function renderMonitor() {
+    const box = $('#monitorBody'); if (!box) return;
+    S.monitor = S.monitor || {};
+    S.monitor.hist = S.monitor.hist || { cpu: [], gpu: [], ram: [] };
+    S.monitor.coreShown = -1;
+    box.innerHTML = `
+      <div class="mon-head">
+        <div>
+          <h2>Monitor</h2>
+          <p>Live device usage from local Android sensors and /proc. Everything stays on-device.</p>
+        </div>
+        <span class="mon-live"><i></i>LIVE</span>
+      </div>
+      <div class="mon-hero">
+        <div class="mon-hero-card" style="--c:#58A6FF">
+          <div class="mon-ring" id="monCpuRing" style="--p:0"><b id="monCpuVal" class="no-i18n">—</b></div>
+          <strong class="mon-name"><i class="mon-dot"></i>CPU usage</strong>
+          <span class="mon-sub no-i18n" id="monCpuSub">—</span>
+        </div>
+        <div class="mon-hero-card" style="--c:#5EE08A">
+          <div class="mon-ring" id="monGpuRing" style="--p:0"><b id="monGpuVal" class="no-i18n">—</b></div>
+          <strong class="mon-name"><i class="mon-dot"></i>GPU load</strong>
+          <span class="mon-sub no-i18n" id="monGpuSub">—</span>
+        </div>
+        <div class="mon-hero-card" style="--c:#FF7BC0">
+          <div class="mon-ring" id="monRamRing" style="--p:0"><b id="monRamVal" class="no-i18n">—</b></div>
+          <strong class="mon-name"><i class="mon-dot"></i>Memory</strong>
+          <span class="mon-sub no-i18n" id="monRamSub">—</span>
+        </div>
+      </div>
+      <div class="mon-chart-card">
+        <div class="mon-chart-head">
+          <strong>History</strong>
+          <span class="mon-legend">
+            <span><i style="background:#58A6FF"></i>CPU</span>
+            <span><i style="background:#5EE08A"></i>GPU</span>
+            <span><i style="background:#FF7BC0"></i>RAM</span>
+          </span>
+        </div>
+        <svg class="mon-chart" viewBox="0 0 300 96" preserveAspectRatio="none" aria-hidden="true">
+          <line class="grid" x1="0" y1="24" x2="300" y2="24"></line>
+          <line class="grid" x1="0" y1="48" x2="300" y2="48"></line>
+          <line class="grid" x1="0" y1="72" x2="300" y2="72"></line>
+          <polyline id="monLineRam" stroke="#FF7BC0" points=""></polyline>
+          <polyline id="monLineGpu" stroke="#5EE08A" points=""></polyline>
+          <polyline id="monLineCpu" stroke="#58A6FF" points=""></polyline>
+        </svg>
+      </div>
+      <div class="mon-tiles">
+        <div class="mon-tile"><div class="k"><i class="mon-dot" style="--c:#58A6FF"></i>CPU clock</div><div class="v no-i18n" id="monCpuClock">—</div></div>
+        <div class="mon-tile"><div class="k"><i class="mon-dot" style="--c:#58A6FF"></i>CPU temp</div><div class="v no-i18n" id="monCpuTemp">—</div></div>
+        <div class="mon-tile"><div class="k"><i class="mon-dot" style="--c:#5EE08A"></i>GPU clock</div><div class="v no-i18n" id="monGpuClock">—</div></div>
+        <div class="mon-tile"><div class="k"><i class="mon-dot" style="--c:#5EE08A"></i>GPU temp</div><div class="v no-i18n" id="monGpuTemp">—</div></div>
+        <div class="mon-tile"><div class="k"><i class="mon-dot" style="--c:#C98BFF"></i>VRAM</div><div class="v no-i18n" id="monVram">—</div><div class="s no-i18n" id="monVramSub"></div></div>
+        <div class="mon-tile"><div class="k"><i class="mon-dot" style="--c:#FF7BC0"></i>Swap</div><div class="v no-i18n" id="monSwap">—</div><div class="s no-i18n" id="monSwapSub"></div></div>
+        <div class="mon-tile"><div class="k"><i class="mon-dot" style="--c:#FFAB5E"></i>Battery</div><div class="v no-i18n" id="monBat">—</div><div class="s no-i18n" id="monBatSub"></div></div>
+        <div class="mon-tile"><div class="k"><i class="mon-dot" style="--c:#FFAB5E"></i>Power</div><div class="v no-i18n" id="monPower">—</div><div class="s no-i18n" id="monPowerSub"></div></div>
+        <div class="mon-tile"><div class="k"><i class="mon-dot" style="--c:#FFAB5E"></i>Battery temp</div><div class="v no-i18n" id="monBatTemp">—</div></div>
+        <div class="mon-tile"><div class="k"><i class="mon-dot" style="--c:#1A9FFF"></i>Network</div><div class="v no-i18n" id="monNet">—</div><div class="s no-i18n" id="monNetSub"></div></div>
+        <div class="mon-tile"><div class="k"><i class="mon-dot" style="--c:#4DD0E1"></i>Display</div><div class="v no-i18n" id="monRefresh">—</div></div>
+        <div class="mon-tile"><div class="k"><i class="mon-dot" style="--c:#1A9FFF"></i>UI FPS</div><div class="v no-i18n" id="monFps">0</div></div>
+        <div class="mon-tile"><div class="k"><i class="mon-dot" style="--c:#FFD54F"></i>Thermal</div><div class="v no-i18n" id="monThermal">—</div></div>
+        <div class="mon-tile"><div class="k"><i class="mon-dot" style="--c:#9AA4B2"></i>Uptime</div><div class="v no-i18n" id="monUptime">—</div></div>
+      </div>
+      <div class="mon-section">
+        <div class="mon-section-head"><h3>Per-core</h3><span id="monCoreCount"></span></div>
+        <div class="mon-cores" id="monCores"></div>
+      </div>
+      <div class="mon-hud">
+        <div class="mon-hud-info">
+          <strong>Floating HUD</strong>
+          <span class="mon-hud-desc">Show a small draggable CPU, GPU and RAM panel over other apps. Tap it to expand or collapse; drag it anywhere.</span>
+          <span class="mon-hud-state" id="monHudState"><i></i><span id="monHudStateTxt">Off</span></span>
+        </div>
+        <button class="mon-hud-btn" id="monHudBtn">Turn on</button>
+      </div>
+      <div class="mon-foot" id="monDevice"></div>`;
+    $('#monHudBtn').onclick = () => {
+      const wanted = jcall('isMonitorHudEnabled') === true;
+      const ok = jcall('hasOverlayPermission') === true;
+      if (wanted && ok) {
+        call('setMonitorHud', false);
+        monitorHudRefresh();
+        toast(T('Floating HUD off'));
+        return;
+      }
+      const res = call('setMonitorHud', true);
+      monitorHudRefresh();
+      if (res === false) toast(T('Allow display over other apps first'));
+      else toast(T('Floating HUD on'));
+    };
+    if (window.I18N && I18N.current() !== 'en') { try { I18N.apply(box); } catch (e) {} }
+    monitorHudRefresh();
+    monitorRenderValues(S.monitor.data || {});
+  }
+
   function renderWifey() {
     const box = $('#wifeyBody'); if (!box) return;
     S.wifey.overlayOk = !!jcall('hasOverlayPermission');
@@ -4236,6 +4500,7 @@
             const shown = getWifeyes().filter(w => w.shown);
             if (shown.length && !wasOk) { try { call('syncWifeyes'); } catch (err) {} }
           }
+          if (S.screen === 'monitor') monitorHudRefresh();
           break;
         }
       }

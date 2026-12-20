@@ -34,6 +34,12 @@ no token limits: everything runs on your phone.
   she asks for confirmation, remembers it, and opens it instantly next
   time. Requires a loaded GGUF or LiteRT model for deeper chat; simple
   greetings and app opening work without one
+- **Monitor** — live on-device CPU (total and per-core), GPU, RAM, swap,
+  battery/charging power and temperatures, network rate, display refresh,
+  UI FPS and thermal status, all read locally from Android and `/proc`.
+  Includes a history graph and an optional draggable floating HUD over
+  other apps (tap to expand CPU/GPU/RAM details and a live sparkline).
+  Nothing leaves the device; sensors the OS does not expose show “—”
 - **Image Studio** — single-file diffusion GGUFs (SD 1.5/2.x/SDXL…),
   Vulkan/OpenCL acceleration, "Recommended for this device"
 - **Models** — built-in catalog, Hugging Face search, paste-a-link and

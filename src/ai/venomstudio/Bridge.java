@@ -858,6 +858,47 @@ public final class Bridge {
             emit("focusChanged", obj("on", false));
         }
         try { emit("resumed", obj("overlay", hasOverlayPermission())); } catch (Throwable ignored) {}
+        try {
+            if (MonitorHudService.isEnabled(c) && hasOverlayPermission()) MonitorHudService.start(c);
+        } catch (Throwable ignored) {}
+    }
+
+    // ---------------------------------------------------------------- device monitor
+
+    /** Live local CPU / GPU / RAM / battery / network snapshot. */
+    @JavascriptInterface
+    public String monitorSnapshot() {
+        return DeviceStats.sample(c).toString();
+    }
+
+    @JavascriptInterface
+    public boolean isMonitorHudEnabled() {
+        return MonitorHudService.isEnabled(c);
+    }
+
+    /**
+     * Turn the floating performance HUD on/off. Returns false when overlay
+     * permission is still needed (the settings screen is opened automatically).
+     */
+    @JavascriptInterface
+    public boolean setMonitorHud(boolean on) {
+        if (!on) {
+            MonitorHudService.stop(c);
+            return true;
+        }
+        if (!hasOverlayPermission()) {
+            MonitorHudService.setEnabled(c, true);
+            requestOverlayPermission();
+            return false;
+        }
+        DeviceStats.reset();
+        MonitorHudService.start(c);
+        return true;
+    }
+
+    @JavascriptInterface
+    public void resetMonitorStats() {
+        DeviceStats.reset();
     }
 
     // ---------------------------------------------------------------- pickers
