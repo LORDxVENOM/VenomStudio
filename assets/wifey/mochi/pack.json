@@ -1,0 +1,39 @@
+{
+  "name": "Mochi",
+  "accent": "#FF6FA5",
+  "character": "mochi",
+  "frameWidth": 128,
+  "frameHeight": 128,
+  "sheet": "sheet.png",
+  "columns": 8,
+  "animations": {
+    "idle": {
+      "start": 0,
+      "row": 0,
+      "frames": 6,
+      "fps": 6,
+      "loop": true
+    },
+    "walk": {
+      "start": 0,
+      "row": 1,
+      "frames": 8,
+      "fps": 10,
+      "loop": true
+    },
+    "happy": {
+      "start": 0,
+      "row": 2,
+      "frames": 6,
+      "fps": 12,
+      "loop": false
+    },
+    "sleep": {
+      "start": 0,
+      "row": 3,
+      "frames": 4,
+      "fps": 4,
+      "loop": true
+    }
+  }
+}

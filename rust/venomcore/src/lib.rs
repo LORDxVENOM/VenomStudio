@@ -2,6 +2,8 @@
 //! LiteRT-LM stays in Java/Kotlin (its SDK is Kotlin-only); units ported
 //! here are called from Java via JNI and verified against the Java behavior.
 
+mod wifey;
+
 /// Mirror of ModelStore.isCacheFile.
 pub fn is_cache_file(name: Option<&str>) -> bool {
     match name {

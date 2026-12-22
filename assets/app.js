@@ -57,7 +57,7 @@
     termTabs:[{id:'t1',name:'Terminal 1',out:'VenomStudio terminal\n',cwd:''}], activeTerm:'t1',
     linux:{installed:false, mode:'android', busy:false},
     agent:{on:false, running:false, stopped:false, steps:0}, _agentPending:{},
-    wifey:{draftName:'', look:'0', size:100, image:'', overlayOk:false},
+    wifey:{draftName:'', character:'mochi', size:100, overlayOk:false, importMode:'file', asset:'', assetMode:'builtin', assetOptions:{cols:4,rows:4,fps:8,frames:0}, preview:'', info:null, behavior:'idle', _probeToken:'', _probeTimer:null, _probeError:''},
     monitor:{data:null, hist:{cpu:[], gpu:[], ram:[]}, timer:null, rafActive:false, frames:0, fpsAt:0, fps:0, overlayOk:false, coreShown:-1},
     voice:{listening:false, base:''},
     git:{}, addMenu:false, pickedModel:null, engine:{installed:false}
@@ -138,6 +138,7 @@
     S.treePath = S.filePath;
     S.previewPath = S.filePath + '/index.html';
     applyTheme();
+    migrateWifeyes();
     if (st.backgroundData) setBackground(st.backgroundData);
     // If a background image exists it is decoded by the native side on a worker
     // thread and pushed as a 'background' event; never block startup for it.
@@ -1023,22 +1024,33 @@
         accel.push('OpenCL ' + (clName ? ('✓ ' + clName) : (d.hasOpenClLib ? 'lib only' : '✗')));
         const engines = gpus.map(g => g.engine).filter(Boolean).filter((v, i, a) => a.indexOf(v) === i);
         const base = accel.join(' · ') + (engines.length ? (' · engine: ' + engines.join(',')) : '');
+        const maliBlocked = !!d.maliVulkanBlocked;
         let msg = '';
         if (pref === 'both') {
-          const t = vkName || clName;
-          msg = t ? ('Both: diffusion on ' + t + ', text encoder/VAE on CPU · ' + base)
-                  : ('Both requested; no GPU device listed by sd-cli — safe CPU fallback. ' + base);
+          if (maliBlocked && !clName) {
+            msg = 'Both: CPU fallback — Mali Vulkan diffusion is disabled because it produces corrupted images. ' + base;
+          } else {
+            const t = maliBlocked ? clName : (vkName || clName);
+            msg = t ? ('Both: diffusion on ' + t + (maliBlocked ? ' (Mali Vulkan workaround)' : '') + ', text encoder/VAE on CPU · ' + base)
+                    : ('Both requested; no GPU device listed by sd-cli — safe CPU fallback. ' + base);
+          }
         } else if (pref === 'vulkan') {
-          msg = vkName ? ('Vulkan GPU selected: ' + vkName + ' · ' + base)
-                       : ('Vulkan requested but sd-cli listed no Vulkan device — CPU fallback. ' + base);
+          msg = maliBlocked ? ('Vulkan diffusion is disabled on Mali (corrupted output) — using CPU. ' + base)
+              : (vkName ? ('Vulkan GPU selected: ' + vkName + ' · ' + base)
+                         : ('Vulkan requested but sd-cli listed no Vulkan device — CPU fallback. ' + base));
         } else if (pref === 'opencl') {
           msg = clName ? ('OpenCL GPU selected: ' + clName + ' · ' + base)
                        : ('OpenCL requested but sd-cli listed no OpenCL device — CPU fallback. ' + base);
         } else if (pref === 'cpu') {
           msg = 'CPU only — slower and most compatible. ' + base;
         } else {
-          msg = gpuParts.length ? ('Auto: engine picks the best GPU (' + (vkName || clName || gpuParts[0]) + '). ' + base)
-                                : ('Auto: no GPU device listed — CPU generation. ' + base);
+          if (maliBlocked) {
+            msg = clName ? ('Auto: OpenCL diffusion on ' + clName + ' (Mali Vulkan workaround) · ' + base)
+                         : ('Auto: CPU only — Mali Vulkan diffusion is disabled because it produces corrupted images. ' + base);
+          } else {
+            msg = gpuParts.length ? ('Auto: engine picks the best GPU (' + (vkName || clName || gpuParts[0]) + '). ' + base)
+                                  : ('Auto: no GPU device listed — CPU generation. ' + base);
+          }
         }
         bs.textContent = msg;
       }
@@ -1139,11 +1151,17 @@
     const d = S.image.device || {};
     const vk = d.vulkanAvailable ? (d.vulkanDevice || 'Vulkan') : '';
     const cl = d.openclAvailable ? (d.openclDevice || 'OpenCL') : '';
-    if (b === 'both') el.textContent = 'Both: diffusion on GPU (' + (vk || cl || 'auto') + '), text encoder/VAE on CPU';
-    else if (b === 'vulkan') el.textContent = vk ? ('Vulkan GPU: ' + vk) : 'Vulkan selected — probe has not listed a Vulkan device yet';
-    else if (b === 'opencl') el.textContent = cl ? ('OpenCL GPU (Adreno): ' + cl) : 'OpenCL selected — probe has not listed an OpenCL device yet';
+    const maliBlocked = !!d.maliVulkanBlocked;
+    if (b === 'both') {
+      if (maliBlocked && !cl) el.textContent = 'Both: CPU fallback — Mali Vulkan diffusion is disabled (corrupted output)';
+      else el.textContent = 'Both: diffusion on GPU (' + ((maliBlocked ? cl : (vk || cl)) || 'auto') + '), text encoder/VAE on CPU';
+    } else if (b === 'vulkan') {
+      el.textContent = (maliBlocked || !vk) ? 'Vulkan diffusion disabled on Mali — CPU fallback (corrupted output)' : ('Vulkan GPU: ' + vk);
+      if (!maliBlocked && !vk) el.textContent = 'Vulkan selected — probe has not listed a Vulkan device yet';
+    } else if (b === 'opencl') el.textContent = cl ? ('OpenCL GPU (Adreno): ' + cl) : 'OpenCL selected — probe has not listed an OpenCL device yet';
     else if (b === 'gpu') el.textContent = 'GPU: automatic (Vulkan preferred, then OpenCL)';
     else if (b === 'cpu') el.textContent = 'CPU only — slower, most compatible';
+    else if (maliBlocked) el.textContent = cl ? ('Auto: OpenCL GPU (' + cl + ') — Mali Vulkan workaround') : 'Auto: CPU — Mali Vulkan diffusion is disabled because it produces corrupted images';
     else el.textContent = 'Auto: engine picks the best available GPU, else CPU';
   }
 
@@ -3052,42 +3070,197 @@
 
   // ---------- settings ----------
   // ---------- Wifey (floating companions) ----------
-  const WIFEY_LOOKS = [
-    {id:'0', body:'#FFF7FB', line:'#E8CFE0', accent:'#FF5C8A', blush:'#FF9FBF'},
-    {id:'1', body:'#FFE4EF', line:'#F3AFC8', accent:'#FF4D7D', blush:'#FF7FA8'},
-    {id:'2', body:'#FFD9D9', line:'#E89999', accent:'#E63946', blush:'#FF8C8C'},
-    {id:'3', body:'#EFE3FF', line:'#C4A7F0', accent:'#8B5CF6', blush:'#CBA9FF'},
-    {id:'4', body:'#DFF8F0', line:'#9ADFCB', accent:'#10B981', blush:'#7EDDBB'}
+  const WIFEY_CHARACTERS = [
+    {id:'mochi', name:'Mochi', accent:'#FF6FA5', blurb:'Pink bunny'},
+    {id:'luna', name:'Luna', accent:'#8B5CF6', blurb:'Lavender cat'},
+    {id:'ember', name:'Ember', accent:'#FF7A45', blurb:'Coral fox'}
   ];
-  function wifeyLook(id) {
-    return WIFEY_LOOKS.find(l => l.id === String(id)) || WIFEY_LOOKS[0];
+  const WIFEY_BEHAVIORS = [
+    {id:'idle', label:'Idle'},
+    {id:'wander', label:'Wander'},
+    {id:'bounce', label:'Bounce'}
+  ];
+  const WIFEY_MODES = [
+    {id:'file', label:'Animated file', pick:'Choose animation',
+      hint:'Pick an animated GIF, WebP, APNG or a still image.'},
+    {id:'sheet', label:'Sprite sheet', pick:'Choose sprite sheet',
+      hint:'Pick one image containing all animation frames.'},
+    {id:'sequence', label:'Frame folder', pick:'Choose frame folder',
+      hint:'Pick a folder of numbered PNG, WebP or JPEG frames.'}
+  ];
+  function wifeyChar(id) {
+    return WIFEY_CHARACTERS.find(c => c.id === String(id)) || WIFEY_CHARACTERS[0];
   }
-  function wifeyAvatar(lookId, imagePath) {
-    const l = wifeyLook(lookId);
-    if (imagePath) return `<img class="wifey-avatar-img" src="file://${esc(imagePath)}" alt="" aria-hidden="true">`;
-    return `<svg viewBox="0 0 80 92" aria-hidden="true">
-      <ellipse cx="40" cy="85" rx="22" ry="5" fill="rgba(0,0,0,.22)"/>
-      <path d="M14 82V36c0-13 11-24 26-24s26 11 26 24v46l-6.5-4-6.5 4-6.5-4-6.5 4-6.5-4-6.5 4-6.5-4-6.5 4Z" fill="${l.body}" stroke="${l.line}" stroke-width="2.2" stroke-linejoin="round"/>
-      <path d="M54 15c-7-1-12 6-8 11 9-1 14-6 8-11Z" fill="${l.accent}"/>
-      <path d="M55 15c7-1 12 6 8 11-9-1-14-6-8-11Z" fill="${l.accent}"/>
-      <circle cx="55" cy="15" r="3" fill="${l.accent}"/>
-      <circle cx="24" cy="46" r="4.5" fill="${l.blush}" opacity=".65"/>
-      <circle cx="56" cy="46" r="4.5" fill="${l.blush}" opacity=".65"/>
-      <ellipse cx="31" cy="39" rx="3.2" ry="4.6" fill="#2b1b2d"/>
-      <ellipse cx="49" cy="39" rx="3.2" ry="4.6" fill="#2b1b2d"/>
-      <circle cx="32.2" cy="37.4" r="1" fill="#fff"/>
-      <circle cx="50.2" cy="37.4" r="1" fill="#fff"/>
-      <path d="M35 52c3 3.2 7 3.2 10 0" fill="none" stroke="#2b1b2d" stroke-width="2.1" stroke-linecap="round"/>
-    </svg>`;
+  function legacyWifeyCharacter(look) {
+    const l = parseInt(String(look || '0'), 10) || 0;
+    if (l === 2) return 'ember';
+    if (l === 3 || l === 4) return 'luna';
+    return 'mochi';
+  }
+  function legacyWifeyAccent(look) {
+    const l = parseInt(String(look || '0'), 10) || 0;
+    if (l === 1) return '#FF4D7D';
+    if (l === 2) return '#E63946';
+    if (l === 3) return '#8B5CF6';
+    if (l === 4) return '#10B981';
+    return '#FF5C8A';
+  }
+  function wifeySheetOptions(o) {
+    o = o || {};
+    return {
+      kind: 'sheet',
+      cols: Math.max(1, Math.min(64, parseInt(o.cols, 10) || 4)),
+      rows: Math.max(1, Math.min(64, parseInt(o.rows, 10) || 4)),
+      fps: Math.max(1, Math.min(60, parseInt(o.fps, 10) || 8)),
+      frames: Math.max(0, Math.min(300, parseInt(o.frames, 10) || 0))
+    };
+  }
+  function wifeySequenceOptions(o) {
+    o = o || {};
+    return {kind:'sequence', fps: Math.max(1, Math.min(60, parseInt(o.fps, 10) || 8))};
+  }
+  /** Upgrade legacy look/image records to the character + animation schema. */
+  function normalizeWifeyRecord(w) {
+    if (!w || typeof w !== 'object') return null;
+    const out = Object.assign({}, w);
+    out.id = String(w.id || '');
+    if (!out.id) return null;
+    out.name = String(w.name || 'Wifey').trim().slice(0, 24) || 'Wifey';
+    let size = Number(w.size);
+    if (!isFinite(size)) size = 100;
+    out.size = Math.max(60, Math.min(200, size));
+    out.shown = !!w.shown;
+    let beh = String(w.behavior || 'idle').toLowerCase();
+    if (!['idle', 'wander', 'bounce'].includes(beh)) beh = 'idle';
+    out.behavior = beh;
+    const modern = Object.prototype.hasOwnProperty.call(w, 'assetMode')
+      || Object.prototype.hasOwnProperty.call(w, 'character')
+      || Object.prototype.hasOwnProperty.call(w, 'asset');
+    if (modern) {
+      let ch = String(w.character || '');
+      if (!['mochi', 'luna', 'ember'].includes(ch)) ch = '';
+      let mode = String(w.assetMode || '');
+      const asset = String(w.asset || '').trim();
+      if (!mode) mode = asset ? 'file' : 'builtin';
+      if (mode !== 'builtin' && asset && ['file', 'sheet', 'sequence'].includes(mode)) {
+        out.character = '';
+        out.asset = asset;
+        out.assetMode = mode;
+        const opts = (w.assetOptions && typeof w.assetOptions === 'object') ? w.assetOptions : {};
+        out.assetOptions = mode === 'sheet' ? wifeySheetOptions(opts)
+          : (mode === 'sequence' ? wifeySequenceOptions(opts) : {});
+        out.preview = String(w.preview || (mode === 'file' ? asset : ''));
+        out.accent = /^#[0-9a-fA-F]{6}$/.test(String(w.accent || '')) ? String(w.accent) : '#FF6FA5';
+      } else {
+        if (!ch) ch = legacyWifeyCharacter(w.look);
+        out.character = ch;
+        out.asset = '';
+        out.assetMode = 'builtin';
+        out.assetOptions = {};
+        out.preview = '';
+        out.accent = /^#[0-9a-fA-F]{6}$/.test(String(w.accent || '')) ? String(w.accent) : wifeyChar(ch).accent;
+      }
+    } else {
+      const image = String(w.image || '').trim();
+      const look = String(w.look || '0');
+      if (image) {
+        out.character = '';
+        out.asset = image;
+        out.assetMode = 'file';
+        out.assetOptions = {};
+        out.preview = image;
+        out.accent = legacyWifeyAccent(look);
+      } else {
+        const ch = legacyWifeyCharacter(look);
+        out.character = ch;
+        out.asset = '';
+        out.assetMode = 'builtin';
+        out.assetOptions = {};
+        out.preview = '';
+        out.accent = legacyWifeyAccent(look);
+      }
+    }
+    delete out.look;
+    delete out.image;
+    return out;
+  }
+  function migrateWifeyes() {
+    const raw = Array.isArray(S.settings.wifeyes) ? S.settings.wifeyes : [];
+    const list = raw.map(normalizeWifeyRecord).filter(Boolean);
+    const changed = JSON.stringify(raw) !== JSON.stringify(list);
+    S.settings.wifeyes = list;
+    if (changed) {
+      try { saveSettings({wifeyes: list}); } catch (e) {}
+    }
   }
   function getWifeyes() {
-    return Array.isArray(S.settings.wifeyes) ? S.settings.wifeyes.filter(w => w && w.id) : [];
+    return (Array.isArray(S.settings.wifeyes) ? S.settings.wifeyes : [])
+      .map(normalizeWifeyRecord).filter(w => w && w.id);
   }
   function persistWifeyes(list) {
-    S.settings.wifeyes = list;
-    saveSettings({wifeyes: list});
+    const clean = (list || []).map(normalizeWifeyRecord).filter(w => w && w.id);
+    S.settings.wifeyes = clean;
+    saveSettings({wifeyes: clean});
     try { call('syncWifeyes'); } catch (e) {}
   }
+  function wifeyFileUrl(p) {
+    return 'file://' + String(p || '').replace(/'/g, '%27');
+  }
+  function wifeyPreviewUrl(w) {
+    if (!w) return '';
+    if (w.assetMode === 'file' && w.asset) return wifeyFileUrl(w.asset);
+    if (w.preview) return wifeyFileUrl(w.preview);
+    if (!w.assetMode || w.assetMode === 'builtin') {
+      return 'wifey/' + wifeyChar(w.character).id + '/preview.png';
+    }
+    return '';
+  }
+  function wifeyInfoText(info) {
+    if (!info || typeof info !== 'object') return '';
+    const parts = [];
+    if (info.width && info.height) parts.push(info.width + '×' + info.height);
+    if (info.frameCount) parts.push(info.frameCount + 'f');
+    if (info.kind) parts.push(String(info.kind));
+    return parts.join(' · ');
+  }
+  function wifeyDraftCustom() {
+    return !!(S.wifey.asset && S.wifey.assetMode && S.wifey.assetMode !== 'builtin');
+  }
+  function wifeyScheduleProbe() {
+    if (!S.wifey.asset || (S.wifey.assetMode !== 'sheet' && S.wifey.assetMode !== 'sequence')) return;
+    clearTimeout(S.wifey._probeTimer);
+    S.wifey._probeTimer = setTimeout(() => {
+      if (!S.wifey.asset) return;
+      const tok = 'wp' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+      S.wifey._probeToken = tok;
+      S.wifey._probeError = '';
+      const opts = S.wifey.assetMode === 'sheet'
+        ? wifeySheetOptions(S.wifey.assetOptions)
+        : wifeySequenceOptions(S.wifey.assetOptions);
+      try { call('probeWifeyAsset', S.wifey.asset, JSON.stringify(opts), tok); } catch (e) {}
+    }, 280);
+  }
+  function wifeyRefreshPreviewDom() {
+    const img = $('#wifeyCustomPreview');
+    if (img) {
+      const url = wifeyPreviewUrl({
+        asset: S.wifey.asset, assetMode: S.wifey.assetMode,
+        preview: S.wifey.preview, character: S.wifey.character
+      });
+      if (url) img.src = url;
+    }
+    const meta = $('#wifeyCustomMeta');
+    if (meta) {
+      if (S.wifey._probeError) {
+        meta.textContent = S.wifey._probeError;
+        meta.classList.add('error');
+      } else {
+        meta.textContent = wifeyInfoText(S.wifey.info);
+        meta.classList.remove('error');
+      }
+    }
+  }
+  // ---------- Device Monitor (local CPU / GPU / RAM telemetry) ----------
   // ---------- Device Monitor (local CPU / GPU / RAM telemetry) ----------
   function monitorStop() {
     try { if (S.monitor && S.monitor.timer) { clearInterval(S.monitor.timer); S.monitor.timer = null; } } catch (e) {}
@@ -3355,7 +3528,21 @@
     S.wifey.overlayOk = !!jcall('hasOverlayPermission');
     const list = getWifeyes();
     const shown = list.filter(w => w.shown).length;
-    const look = String(S.wifey.look || '0');
+    const draftChar = wifeyChar(S.wifey.character);
+    const custom = wifeyDraftCustom();
+    const mode = S.wifey.importMode || 'file';
+    const modeDef = WIFEY_MODES.find(m => m.id === mode) || WIFEY_MODES[0];
+    const draftAsset = custom ? {
+      asset: S.wifey.asset, assetMode: S.wifey.assetMode,
+      preview: S.wifey.preview, character: S.wifey.character || 'mochi'
+    } : null;
+    const customPreview = custom ? wifeyPreviewUrl(draftAsset) : '';
+    const opt = custom && S.wifey.assetMode === 'sheet' ? wifeySheetOptions(S.wifey.assetOptions)
+      : (custom && S.wifey.assetMode === 'sequence' ? wifeySequenceOptions(S.wifey.assetOptions)
+        : {cols: 4, rows: 4, fps: 8, frames: 0});
+    const probeErr = S.wifey._probeError || '';
+    const customModeLabel = S.wifey.assetMode === 'sheet' ? 'Sprite sheet'
+      : (S.wifey.assetMode === 'sequence' ? 'Frame folder' : 'Animated file');
     box.innerHTML = `
       <div class="wifey-hero">
         <div>
@@ -3381,18 +3568,62 @@
       <div class="setting-card">
         <h3>New Wifey</h3>
         <p>Give her a name and style. She will appear on your screen right away.</p>
-        <div class="wifey-form">
-          <label class="field-label">Name</label>
+        <div class="wifey-form" style="--w-accent:${custom ? '#FF6FA5' : draftChar.accent}">
+          <label class="field-label" for="wifeyName">Name</label>
           <input id="wifeyName" type="text" maxlength="24" placeholder="e.g. Lily" spellcheck="false" value="${esc(S.wifey.draftName || '')}">
-          <label class="field-label">Look</label>
-          <div class="wifey-looks" id="wifeyLooks">
-            ${WIFEY_LOOKS.map(l => `<button class="wifey-look ${l.id === look && !S.wifey.image ? 'active' : ''}" data-look="${l.id}" style="--w-accent:${l.accent}">${wifeyAvatar(l.id)}</button>`).join('')}
-            <button class="wifey-look wifey-photo-btn ${S.wifey.image ? 'active' : ''}" id="wifeyPickPhoto" type="button">${S.wifey.image ? `<img class="wifey-avatar-img" src="file://${esc(S.wifey.image)}" alt="">` : '<span><svg class="ico"><use href="#i-image"/></svg>Use photo</span>'}</button>
+
+          <label class="field-label">Character</label>
+          <div class="wifey-chars" id="wifeyChars">
+            ${WIFEY_CHARACTERS.map(c => `
+              <button type="button" class="wifey-char ${!custom && c.id === draftChar.id ? 'active' : ''}" data-wchar="${c.id}" style="--w-accent:${c.accent}">
+                <span class="wifey-char-art"><img src="wifey/${c.id}/preview.png" alt=""></span>
+                <span class="wifey-char-name">${esc(c.name)}</span>
+                <span class="wifey-char-blurb">${esc(c.blurb)}</span>
+              </button>`).join('')}
           </div>
-          <span class="hint">${S.wifey.image ? 'Your own Wifey photo is selected.' : 'Or pick an image from your device to create your own Wifey.'}</span>
-          ${S.wifey.image ? '<button class="ghost-btn" id="wifeyRemovePhoto" type="button" style="align-self:flex-start">Remove photo</button>' : ''}
-          <label class="field-label" for="wifeySize">Size</label>
-          <div class="wifey-size-row"><input id="wifeySize" type="range" min="60" max="200" step="10" value="${Number(S.wifey.size||100)}"><span id="wifeySizeVal" class="tiny">${Number(S.wifey.size||100)}%</span></div>
+
+          <label class="field-label">Custom animation</label>
+          <div class="wifey-modes" id="wifeyModes">
+            ${WIFEY_MODES.map(m => `<button type="button" class="wifey-mode ${m.id === mode ? 'active' : ''}" data-wmode="${m.id}">${esc(m.label)}</button>`).join('')}
+          </div>
+          <div class="wifey-custom-row">
+            <button class="ghost-btn wifey-pick-btn" id="wifeyPickAsset" type="button"><svg class="ico"><use href="#i-image"/></svg>${esc(modeDef.pick)}</button>
+            ${custom ? '<button class="ghost-btn" id="wifeyClearAsset" type="button">Remove</button>' : ''}
+          </div>
+          <span class="hint">${esc(modeDef.hint)}</span>
+          ${custom ? `
+          <div class="wifey-custom-preview">
+            <div class="wifey-custom-thumb"><img id="wifeyCustomPreview" src="${esc(customPreview)}" alt=""></div>
+            <div class="wifey-custom-info">
+              <strong>${esc(customModeLabel)}</strong>
+              <span id="wifeyCustomMeta" class="wifey-status ${probeErr ? 'error' : ''}">${esc(probeErr || wifeyInfoText(S.wifey.info))}</span>
+            </div>
+          </div>` : ''}
+          ${custom && S.wifey.assetMode === 'sheet' ? `
+          <div class="wifey-sheet-grid">
+            <label><span>Columns</span><input id="wifeyCols" type="number" min="1" max="64" step="1" value="${opt.cols}"></label>
+            <label><span>Rows</span><input id="wifeyRows" type="number" min="1" max="64" step="1" value="${opt.rows}"></label>
+            <label><span>FPS</span><input id="wifeyFps" type="number" min="1" max="60" step="1" value="${opt.fps}"></label>
+            <label><span>Frames</span><input id="wifeyFrames" type="number" min="0" max="300" step="1" value="${opt.frames}"></label>
+          </div>
+          <span class="hint">Frames 0 = every cell in the grid.</span>` : ''}
+          ${custom && S.wifey.assetMode === 'sequence' ? `
+          <div class="wifey-sheet-grid wifey-grid-one">
+            <label><span>FPS</span><input id="wifeyFps" type="number" min="1" max="60" step="1" value="${opt.fps}"></label>
+          </div>` : ''}
+
+          <div class="wifey-pair">
+            <div class="wifey-pair-item">
+              <label class="field-label" for="wifeyBehavior">Behavior</label>
+              <select id="wifeyBehavior">
+                ${WIFEY_BEHAVIORS.map(b => `<option value="${b.id}" ${b.id === (S.wifey.behavior || 'idle') ? 'selected' : ''}>${esc(b.label)}</option>`).join('')}
+              </select>
+            </div>
+            <div class="wifey-pair-item wifey-pair-grow">
+              <label class="field-label" for="wifeySize">Size</label>
+              <div class="wifey-size-row"><input id="wifeySize" type="range" min="60" max="200" step="10" value="${Number(S.wifey.size||100)}"><span id="wifeySizeVal" class="tiny">${Number(S.wifey.size||100)}%</span></div>
+            </div>
+          </div>
           <button class="primary-btn" id="wifeyCreate"><svg class="ico"><use href="#i-plus"/></svg> Create Wifey</button>
         </div>
       </div>
@@ -3406,22 +3637,31 @@
       </div>
 
       <div class="section-row"><h3>Your Wifeyes</h3><span>${list.length ? (shown + ' on screen') : ''}</span></div>
-      ${list.length ? `<div class="wifey-grid">${list.map(w => `
-        <div class="wifey-card ${w.shown ? 'onscreen' : ''}" data-id="${esc(w.id)}">
+      ${list.length ? `<div class="wifey-grid">${list.map(w => {
+        const isCustom = w.assetMode !== 'builtin' && !!w.asset;
+        const pUrl = wifeyPreviewUrl(w);
+        return `
+        <div class="wifey-card ${w.shown ? 'onscreen' : ''}" data-id="${esc(w.id)}" style="--w-accent:${esc(w.accent || '#FF6FA5')}">
           <div class="wifey-card-top">
-            <div class="wifey-face ${w.image ? 'has-photo' : ''}">${wifeyAvatar(w.look, w.image)}</div>
+            <div class="wifey-face ${pUrl ? 'has-photo' : ''}">${pUrl ? `<img class="wifey-avatar-img" src="${esc(pUrl)}" alt="" aria-hidden="true">` : ''}</div>
             <div class="wifey-meta">
               <strong>${esc(w.name)}</strong>
-              <span class="wifey-status">${w.shown ? 'On screen' : 'Hidden'} · ${Number(w.size||100)}%</span>
+              <span class="wifey-status"><span>${w.shown ? 'On screen' : 'Hidden'}</span> · ${Number(w.size||100)}%${isCustom ? ' · <span>Custom animation</span>' : ''}</span>
             </div>
           </div>
+          <label class="wifey-mini-field"><span>Behavior</span>
+            <select data-wifey-behavior="${esc(w.id)}">
+              ${WIFEY_BEHAVIORS.map(b => `<option value="${b.id}" ${b.id === (w.behavior || 'idle') ? 'selected' : ''}>${esc(b.label)}</option>`).join('')}
+            </select>
+          </label>
           <div class="wifey-size-row"><span class="tiny">Size</span><input type="range" min="60" max="200" step="10" value="${Number(w.size||100)}" data-wifey-size="${esc(w.id)}"><span class="tiny" data-wifey-size-val="${esc(w.id)}">${Number(w.size||100)}%</span></div>
           <div class="wifey-card-actions">
             <button class="mini-btn" data-wifey-talk="${esc(w.id)}" title="Talk with her"><svg class="ico"><use href="#i-chat"/></svg> Talk</button>
             <button class="mini-btn" data-wifey-toggle="${esc(w.id)}">${w.shown ? 'Hide' : 'Show'}</button>
             <button class="mini-btn danger" data-wifey-del="${esc(w.id)}" title="Delete"><svg class="ico"><use href="#i-trash"/></svg></button>
           </div>
-        </div>`).join('')}</div>` : `
+        </div>`;
+      }).join('')}</div>` : `
       <div class="empty-models">
         <svg class="ghost-big"><use href="#i-ghost"/></svg>
         <h3>No wifey yet</h3>
@@ -3430,11 +3670,71 @@
 
     const nameInp = $('#wifeyName');
     if (nameInp) nameInp.oninput = () => { S.wifey.draftName = nameInp.value; };
-    $$('#wifeyLooks .wifey-look[data-look]').forEach(b => { b.onclick = () => { S.wifey.look = b.dataset.look; S.wifey.image = ''; renderWifey(); }; });
-    const pickPhoto = $('#wifeyPickPhoto');
-    if (pickPhoto) pickPhoto.onclick = () => { call('pickWifeyImage'); };
-    const removePhoto = $('#wifeyRemovePhoto');
-    if (removePhoto) removePhoto.onclick = () => { S.wifey.image = ''; renderWifey(); };
+    $$('#wifeyChars [data-wchar]').forEach(b => {
+      b.onclick = () => {
+        S.wifey.character = b.dataset.wchar;
+        S.wifey.importMode = 'file';
+        S.wifey.asset = '';
+        S.wifey.assetMode = 'builtin';
+        S.wifey.preview = '';
+        S.wifey.info = null;
+        S.wifey._probeError = '';
+        renderWifey();
+      };
+    });
+    $$('#wifeyModes [data-wmode]').forEach(b => {
+      b.onclick = () => {
+        const m = b.dataset.wmode;
+        if ((S.wifey.importMode || 'file') === m && !wifeyDraftCustom()) return;
+        S.wifey.importMode = m;
+        S.wifey.asset = '';
+        S.wifey.assetMode = 'builtin';
+        S.wifey.preview = '';
+        S.wifey.info = null;
+        S.wifey._probeError = '';
+        renderWifey();
+      };
+    });
+    const pickAsset = $('#wifeyPickAsset');
+    if (pickAsset) pickAsset.onclick = () => {
+      if (mode === 'sheet') call('pickWifeySheet');
+      else if (mode === 'sequence') call('pickWifeyFolder');
+      else call('pickWifeyAnimation');
+    };
+    const clearAsset = $('#wifeyClearAsset');
+    if (clearAsset) clearAsset.onclick = () => {
+      S.wifey.asset = '';
+      S.wifey.assetMode = 'builtin';
+      S.wifey.preview = '';
+      S.wifey.info = null;
+      S.wifey._probeError = '';
+      renderWifey();
+    };
+    const bindSheetNum = (id, key, min, max, fallback) => {
+      const el = $('#' + id); if (!el) return;
+      const apply = (finalize) => {
+        let raw = parseInt(el.value, 10);
+        if (!isFinite(raw)) raw = fallback;
+        const v = Math.max(min, Math.min(max, raw));
+        const opts = (S.wifey.assetOptions && typeof S.wifey.assetOptions === 'object') ? Object.assign({}, S.wifey.assetOptions) : {};
+        opts[key] = v;
+        S.wifey.assetOptions = opts;
+        if (finalize) el.value = v;
+        wifeyScheduleProbe();
+      };
+      el.oninput = () => apply(false);
+      el.onchange = () => apply(true);
+    };
+    if (custom && S.wifey.assetMode === 'sheet') {
+      bindSheetNum('wifeyCols', 'cols', 1, 64, 4);
+      bindSheetNum('wifeyRows', 'rows', 1, 64, 4);
+      bindSheetNum('wifeyFps', 'fps', 1, 60, 8);
+      bindSheetNum('wifeyFrames', 'frames', 0, 300, 0);
+    } else if (custom && S.wifey.assetMode === 'sequence') {
+      bindSheetNum('wifeyFps', 'fps', 1, 60, 8);
+    }
+    const behaviorInp = $('#wifeyBehavior');
+    if (behaviorInp) behaviorInp.onchange = () => { S.wifey.behavior = behaviorInp.value; };
     const sizeInp = $('#wifeySize');
     if (sizeInp) sizeInp.oninput = () => { S.wifey.size = Number(sizeInp.value)||100; const v=$('#wifeySizeVal'); if(v) v.textContent = S.wifey.size + '%'; };
     const createBtn = $('#wifeyCreate');
@@ -3446,6 +3746,13 @@
     $$('#wifeyBody [data-wifey-talk]').forEach(b => { b.onclick = () => talkToWifey(b.dataset.wifeyTalk); });
     $$('#wifeyBody [data-wifey-toggle]').forEach(b => { b.onclick = () => toggleWifeyShown(b.dataset.wifeyToggle); });
     $$('#wifeyBody [data-wifey-del]').forEach(b => { b.onclick = () => deleteWifey(b.dataset.wifeyDel); });
+    $$('#wifeyBody [data-wifey-behavior]').forEach(sel => {
+      sel.onchange = () => {
+        const id = sel.dataset.wifeyBehavior, behavior = sel.value;
+        persistWifeyes(getWifeyes().map(w => w.id === id ? Object.assign({}, w, { behavior }) : w));
+        renderWifey();
+      };
+    });
     $$('#wifeyBody [data-wifey-size]').forEach(r => {
       r.oninput = () => { const v = $('#wifeyBody [data-wifey-size-val="' + r.dataset.wifeySize + '"]'); if (v) v.textContent = r.value + '%'; };
       r.onchange = () => {
@@ -3459,14 +3766,31 @@
     const inp = $('#wifeyName');
     const raw = String(inp ? inp.value : (S.wifey.draftName || '')).trim().slice(0, 24);
     const name = raw || 'Wifey';
-    const look = String(S.wifey.look || '0');
-    const list = getWifeyes();
+    const custom = wifeyDraftCustom();
     const size = Math.max(60, Math.min(200, Number(S.wifey.size)||100));
-    list.push({ id: uid(), name, look, size, image: String(S.wifey.image || ''), shown: true });
+    const ch = wifeyChar(S.wifey.character);
+    const behavior = ['idle', 'wander', 'bounce'].includes(S.wifey.behavior) ? S.wifey.behavior : 'idle';
+    const rec = custom ? {
+      id: uid(), name, character: '', asset: String(S.wifey.asset), assetMode: S.wifey.assetMode,
+      assetOptions: S.wifey.assetMode === 'sheet' ? wifeySheetOptions(S.wifey.assetOptions)
+        : (S.wifey.assetMode === 'sequence' ? wifeySequenceOptions(S.wifey.assetOptions) : {}),
+      preview: String(S.wifey.preview || ''), accent: '#FF6FA5', behavior, size, shown: true
+    } : {
+      id: uid(), name, character: ch.id, asset: '', assetMode: 'builtin', assetOptions: {},
+      preview: '', accent: ch.accent, behavior, size, shown: true
+    };
+    const list = getWifeyes();
+    list.push(rec);
     S.wifey.draftName = '';
-    S.wifey.look = '0';
+    S.wifey.importMode = 'file';
+    S.wifey.asset = '';
+    S.wifey.assetMode = 'builtin';
+    S.wifey.preview = '';
+    S.wifey.info = null;
+    S.wifey._probeError = '';
+    S.wifey.assetOptions = {cols: 4, rows: 4, fps: 8, frames: 0};
     S.wifey.size = 100;
-    S.wifey.image = '';
+    S.wifey.behavior = 'idle';
     const overlayOk = !!jcall('hasOverlayPermission');
     persistWifeyes(list);
     toast(overlayOk
@@ -4120,9 +4444,41 @@
         case 'ttsVoices':
           if (S._voiceFill) { const f = S._voiceFill; S._voiceFill = null; f(Array.isArray(e.voices) ? e.voices : []); }
           break;
-        case 'wifeyImagePicked':
-          S.wifey.image = e.path || '';
+        case 'wifeyAssetPicked':
+          S.wifey.asset = e.path || '';
+          S.wifey.assetMode = e.mode || 'file';
+          S.wifey.importMode = S.wifey.assetMode;
+          S.wifey.preview = e.preview || '';
+          S.wifey.info = e.info || null;
+          S.wifey._probeError = '';
+          if (S.wifey.assetMode === 'sheet') {
+            const o = e.options || {};
+            S.wifey.assetOptions = {
+              cols: Math.max(1, Math.min(64, parseInt(o.cols, 10) || 4)),
+              rows: Math.max(1, Math.min(64, parseInt(o.rows, 10) || 4)),
+              fps: Math.max(1, Math.min(60, parseInt(o.fps, 10) || 8)),
+              frames: Math.max(0, Math.min(300, parseInt(o.frames, 10) || 0))
+            };
+          } else if (S.wifey.assetMode === 'sequence') {
+            const o = e.options || {};
+            S.wifey.assetOptions = { fps: Math.max(1, Math.min(60, parseInt(o.fps, 10) || 8)) };
+          } else {
+            S.wifey.assetOptions = {};
+          }
           if (S.screen === 'wifey') renderWifey();
+          break;
+        case 'wifeyAssetProbe':
+          if (e.token && e.token === S.wifey._probeToken) {
+            if (e.ok) {
+              S.wifey.preview = e.preview || S.wifey.preview;
+              S.wifey.info = e.info || null;
+              S.wifey._probeError = '';
+            } else {
+              S.wifey.info = null;
+              S.wifey._probeError = T('Could not read that animation');
+            }
+            if (S.screen === 'wifey') wifeyRefreshPreviewDom();
+          }
           break;
         case 'chatAttachment':
           if (S.mcAttachFromFile) {

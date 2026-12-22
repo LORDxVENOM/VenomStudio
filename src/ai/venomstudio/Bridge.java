@@ -57,9 +57,12 @@ public final class Bridge {
     public static final int REQ_TAKE_PHOTO = 205;
     public static final int REQ_CHAT_IMAGE = 206;
     public static final int REQ_WIFEY_IMAGE = 207;
-    public static final int REQ_CHAT_DOC = 207;
     public static final int REQ_MC_FOLDER = 208;
     public static final int REQ_MC_ZIP = 209;
+    public static final int REQ_WIFEY_ANIM = 210;
+    public static final int REQ_WIFEY_SHEET = 211;
+    public static final int REQ_WIFEY_FOLDER = 212;
+    public static final int REQ_CHAT_DOC = 213;
     public static final int REQ_PERM = 100;
     public static final int REQ_AUDIO = 101;
 
@@ -1069,6 +1072,39 @@ public final class Bridge {
                     } catch (Exception e) { emit("toast", obj("message", "Could not open image")); }
                 }
             });
+        } else if (requestCode == REQ_WIFEY_ANIM || requestCode == REQ_WIFEY_SHEET) {
+            if (data == null || data.getData() == null) return;
+            final Uri uri = data.getData();
+            final boolean sheet = requestCode == REQ_WIFEY_SHEET;
+            pool.execute(new Runnable() {
+                @Override public void run() {
+                    try {
+                        File out = copyWifeyAsset(uri);
+                        JSONObject opts = new JSONObject();
+                        opts.put("kind", sheet ? "sheet" : "file");
+                        if (sheet) { opts.put("cols", 4); opts.put("rows", 4); opts.put("fps", 8); }
+                        emitWifeyAsset(out, sheet ? "sheet" : "file", opts.toString(), null);
+                    } catch (Exception e) {
+                        emit("toast", obj("message", e.getMessage() == null ? "Could not open animation" : e.getMessage()));
+                    }
+                }
+            });
+        } else if (requestCode == REQ_WIFEY_FOLDER) {
+            if (data == null || data.getData() == null) return;
+            final String path = treePath(data.getData());
+            if (path == null) { emit("toast", obj("message", "Could not read that folder")); return; }
+            pool.execute(new Runnable() {
+                @Override public void run() {
+                    try {
+                        JSONObject opts = new JSONObject();
+                        opts.put("kind", "sequence");
+                        opts.put("fps", 8);
+                        emitWifeyAsset(new File(path), "sequence", opts.toString(), null);
+                    } catch (Exception e) {
+                        emit("toast", obj("message", "Could not read animation frames"));
+                    }
+                }
+            });
         } else if (requestCode == REQ_CHAT_IMAGE) {
             if (data == null || data.getData() == null) return;
             final Uri uri = data.getData();
@@ -1234,6 +1270,145 @@ public final class Bridge {
                 } catch (Exception e) { emit("toast", obj("message", "No gallery available")); }
             }
         });
+    }
+
+    @JavascriptInterface
+    public void pickWifeyAnimation() {
+        ui.post(new Runnable() {
+            @Override public void run() {
+                try {
+                    Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    i.addCategory(Intent.CATEGORY_OPENABLE);
+                    i.setType("*/*");
+                    i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{
+                            "image/gif", "image/webp", "image/png", "image/jpeg", "image/apng", "image/*"});
+                    i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    activity.startActivityForResult(i, REQ_WIFEY_ANIM);
+                } catch (Exception e) { emit("toast", obj("message", "No file picker available")); }
+            }
+        });
+    }
+
+    @JavascriptInterface
+    public void pickWifeySheet() {
+        ui.post(new Runnable() {
+            @Override public void run() {
+                try {
+                    Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    i.addCategory(Intent.CATEGORY_OPENABLE);
+                    i.setType("image/*");
+                    i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    activity.startActivityForResult(i, REQ_WIFEY_SHEET);
+                } catch (Exception e) { emit("toast", obj("message", "No gallery available")); }
+            }
+        });
+    }
+
+    @JavascriptInterface
+    public void pickWifeyFolder() {
+        ui.post(new Runnable() {
+            @Override public void run() {
+                try {
+                    Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                    i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                    activity.startActivityForResult(i, REQ_WIFEY_FOLDER);
+                } catch (Exception e) { emit("toast", obj("message", "No folder picker available")); }
+            }
+        });
+    }
+
+    /** Re-read a chosen animation after the user edits sheet columns/rows/fps. */
+    @JavascriptInterface
+    public void probeWifeyAsset(final String path, final String optionsJson, final String token) {
+        if (path == null || path.trim().isEmpty()) return;
+        final String opts = optionsJson == null || optionsJson.trim().isEmpty() ? "{}" : optionsJson;
+        pool.execute(new Runnable() {
+            @Override public void run() {
+                String mode = "file";
+                try { mode = new JSONObject(opts).optString("kind", "file"); } catch (Throwable ignored) {}
+                if ("auto".equals(mode) || mode.isEmpty()) mode = "file";
+                emitWifeyAsset(new File(path), mode, opts, token);
+            }
+        });
+    }
+
+    private File copyWifeyAsset(Uri uri) throws Exception {
+        String name = ModelStore.displayName(c, uri);
+        if (name == null || name.trim().isEmpty()) name = "animation";
+        name = name.replace('\\', '/');
+        int slash = name.lastIndexOf('/');
+        if (slash >= 0) name = name.substring(slash + 1);
+        name = name.replaceAll("[^A-Za-z0-9._ -]", "_").trim();
+        if (name.isEmpty()) name = "animation";
+        int dot = name.lastIndexOf('.');
+        String stem = dot > 0 ? name.substring(0, dot) : name;
+        String ext = dot > 0 ? name.substring(dot) : "";
+        File dir = new File(c.getFilesDir(), "wifey_assets");
+        if (!dir.exists()) dir.mkdirs();
+        File out = new File(dir, stem + "_" + System.currentTimeMillis() + ext);
+        InputStream in = c.getContentResolver().openInputStream(uri);
+        if (in == null) throw new Exception("Could not open that file");
+        FileOutputStream fo = new FileOutputStream(out);
+        byte[] buf = new byte[65536];
+        int n;
+        while ((n = in.read(buf)) > 0) fo.write(buf, 0, n);
+        try { in.close(); } catch (Throwable ignored) {}
+        try { fo.close(); } catch (Throwable ignored) {}
+        return out;
+    }
+
+    private File saveWifeyPreview(long handle, int w, int h) {
+        if (handle == 0 || w <= 0 || h <= 0) return null;
+        try {
+            byte[] rgba = RustCore.wifeyAssetFrame(handle, 0);
+            if (rgba == null || rgba.length < w * h * 4) return null;
+            Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            bmp.copyPixelsFromBuffer(java.nio.ByteBuffer.wrap(rgba));
+            File dir = new File(c.getFilesDir(), "wifey_assets");
+            if (!dir.exists()) dir.mkdirs();
+            File out = new File(dir, "preview_" + System.currentTimeMillis() + ".png");
+            FileOutputStream fo = new FileOutputStream(out);
+            bmp.compress(Bitmap.CompressFormat.PNG, 100, fo);
+            try { fo.close(); } catch (Throwable ignored) {}
+            bmp.recycle();
+            return out;
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    private void emitWifeyAsset(File file, String mode, String optionsJson, String token) {
+        JSONObject info = null;
+        long handle = 0;
+        try {
+            String raw = RustCore.wifeyAssetInfo(file.getAbsolutePath(), optionsJson);
+            info = new JSONObject(raw == null ? "{}" : raw);
+            if (!info.optBoolean("ok", false)) {
+                String msg = info.optString("error", "Could not read that animation");
+                if (token == null) emit("toast", obj("message", msg));
+                else emit("wifeyAssetProbe", obj3("token", token, "ok", false, "error", msg));
+                return;
+            }
+            handle = info.optLong("handle", 0);
+            File prev = saveWifeyPreview(handle, info.optInt("width", 0), info.optInt("height", 0));
+            info.remove("handle");
+            JSONObject out = new JSONObject();
+            out.put("ok", true);
+            out.put("path", file.getAbsolutePath());
+            out.put("mode", mode);
+            out.put("preview", prev == null ? "" : prev.getAbsolutePath());
+            out.put("info", info);
+            try { out.put("options", new JSONObject(optionsJson)); } catch (Throwable ignored) {}
+            if (token != null) out.put("token", token);
+            emit(token == null ? "wifeyAssetPicked" : "wifeyAssetProbe", out);
+        } catch (Throwable e) {
+            String msg = e.getMessage() == null ? "Could not read that animation" : e.getMessage();
+            if (token == null) emit("toast", obj("message", msg));
+            else emit("wifeyAssetProbe", obj3("token", token, "ok", false, "error", msg));
+        } finally {
+            if (handle != 0) RustCore.wifeyAssetClose(handle);
+        }
     }
 
     @JavascriptInterface
