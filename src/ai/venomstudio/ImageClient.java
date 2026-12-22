@@ -477,6 +477,20 @@ public final class ImageClient {
         return sel;
     }
 
+    private static boolean isMaliVulkan(Dev d) {
+        return d != null && "vulkan".equals(d.api) && d.name != null
+                && d.name.toLowerCase(java.util.Locale.US).contains("mali");
+    }
+
+    private static void cpuFallback(BackendChoice bc, String note) {
+        bc.cli = null;
+        bc.backendArg = "cpu";
+        bc.hasGpu = false;
+        bc.gpuDev = "CPU";
+        bc.api = "cpu";
+        bc.note = note;
+    }
+
     private static BackendChoice resolveBackend(File defaultCli, Context c, String choice, Listener listener) {
         BackendChoice bc = new BackendChoice();
         bc.cli = defaultCli;
@@ -509,12 +523,11 @@ public final class ImageClient {
                 bc.hasGpu = true;
                 bc.gpuDev = firstGpu.name;
                 bc.api = firstGpu.api;
-                String gpuName = firstGpu.name == null ? "" : firstGpu.name.toLowerCase(java.util.Locale.US);
-                boolean maliVulkan = "vulkan".equals(firstGpu.api) && gpuName.contains("mali");
-                // Mali Vulkan currently produces corrupted SD outputs on some drivers
-                // (e.g. Mali-G57/MT6789). Prefer OpenCL on Mali when available; it uses
-                // the GPU and avoids the broken Vulkan path. Fall back to Vulkan only if
-                // OpenCL is not reported.
+                boolean maliVulkan = isMaliVulkan(firstGpu);
+                // Mali Vulkan diffusion produces corrupted images on some drivers
+                // (measured on Mali-G57 / MT6789: graph-level numeric drift turns the
+                // output to noise). Prefer OpenCL on Mali when present; otherwise run
+                // on CPU so Image Studio never ships a corrupt default result.
                 if (maliVulkan && opencl != null) {
                     bc.cli = opencl.cli;
                     bc.gpuDev = opencl.name;
@@ -522,15 +535,20 @@ public final class ImageClient {
                     bc.backendArg = "diffusion=" + opencl.id + ",te=cpu,vae=cpu";
                     bc.note = "Auto: " + opencl.name + " (OPENCL) diffusion, TE/VAE on CPU (Mali Vulkan workaround)";
                 } else if (maliVulkan) {
-                    // No OpenCL device reported: keep Vulkan diffusion but warn.
-                    bc.cli = firstGpu.cli;
-                    bc.backendArg = "diffusion=" + firstGpu.id + ",te=cpu,vae=cpu";
-                    bc.note = "Auto: " + firstGpu.name + " (VULKAN) diffusion, TE/VAE on CPU";
+                    cpuFallback(bc, "Auto: CPU (Mali Vulkan diffusion output is unreliable; OpenCL unavailable)");
                 } else {
                     bc.note = "Auto: " + firstGpu.name + " (" + firstGpu.api.toUpperCase(java.util.Locale.US) + ")";
                 }
             } else {
-                bc.note = "Auto: CPU" + (detectSystemGpuName() != null ? " (system GPU present but sd-cli probe listed no device)" : "");
+                String sysGpu = detectSystemGpuName();
+                boolean sysMali = sysGpu != null && sysGpu.toLowerCase(java.util.Locale.US).contains("mali");
+                if (sysMali) {
+                    // The probe timed out or listed nothing, but the system GPU is Mali.
+                    // Do not let sd-cli auto-select the known-broken Vulkan path.
+                    cpuFallback(bc, "Auto: CPU (Mali Vulkan diffusion disabled; probe listed no device)");
+                } else {
+                    bc.note = "Auto: CPU" + (sysGpu != null ? " (system GPU present but sd-cli probe listed no device)" : "");
+                }
             }
             try { android.util.Log.i("VenomStudio", "Backend Auto: " + bc.note + " devices=" + devs.size()); } catch (Throwable ignored) {}
             return bc;
@@ -539,10 +557,8 @@ public final class ImageClient {
         if (sel.equals("both")) {
             Dev target = vulkan != null ? vulkan : opencl;
             // Prefer OpenCL on Mali: Vulkan diffusion is known-broken on some Mali drivers.
-            if (target != null && "vulkan".equals(target.api) && target.name != null
-                    && target.name.toLowerCase(java.util.Locale.US).contains("mali") && opencl != null) {
-                target = opencl;
-            }
+            boolean maliBlocked = isMaliVulkan(target);
+            if (maliBlocked) target = opencl;
             if (target != null) {
                 bc.cli = target.cli;
                 bc.hasGpu = true;
@@ -550,11 +566,12 @@ public final class ImageClient {
                 bc.api = target.api;
                 bc.backendArg = "diffusion=" + target.id + ",te=cpu,vae=cpu";
                 bc.note = "Both: diffusion on " + target.name + " (" + target.api.toUpperCase(java.util.Locale.US) + "), text encoder/VAE on CPU";
-                if ("opencl".equals(target.api)) bc.note += " (Mali Vulkan workaround)";
+                if ("opencl".equals(target.api) && maliBlocked) bc.note += " (Mali Vulkan workaround)";
                 notify(listener, bc.note);
             } else {
-                bc.backendArg = "cpu";
-                bc.note = "Both: no GPU device reported by sd-cli - using CPU";
+                cpuFallback(bc, maliBlocked
+                        ? "Both: CPU (Mali Vulkan diffusion is disabled; OpenCL unavailable)"
+                        : "Both: no GPU device reported by sd-cli - using CPU");
                 notify(listener, bc.note);
             }
             try { android.util.Log.i("VenomStudio", "Backend Both: " + bc.note + " arg=" + bc.backendArg); } catch (Throwable ignored) {}
@@ -564,6 +581,12 @@ public final class ImageClient {
         Dev target = null;
         if (sel.equals("vulkan")) target = vulkan;
         if (sel.equals("opencl")) target = opencl;
+        if (isMaliVulkan(target)) {
+            cpuFallback(bc, "Vulkan diffusion is disabled on Mali (known corrupted output); using CPU");
+            notify(listener, bc.note);
+            try { android.util.Log.w("VenomStudio", "Backend Vulkan: " + bc.note); } catch (Throwable ignored) {}
+            return bc;
+        }
         if (target != null) {
             bc.cli = target.cli;
             bc.hasGpu = true;
@@ -590,8 +613,14 @@ public final class ImageClient {
                 bc.note = "OpenCL engine not installed - using CPU";
             }
         } else {
-            bc.backendArg = null;
-            bc.note = "Vulkan probe listed no device - letting sd-cli auto-select";
+            String sysGpu = detectSystemGpuName();
+            boolean sysMali = sysGpu != null && sysGpu.toLowerCase(java.util.Locale.US).contains("mali");
+            if (sel.equals("vulkan") && sysMali) {
+                cpuFallback(bc, "Vulkan diffusion is disabled on Mali (known corrupted output); using CPU");
+            } else {
+                bc.backendArg = null;
+                bc.note = "Vulkan probe listed no device - letting sd-cli auto-select";
+            }
         }
         notify(listener, bc.note);
         try { android.util.Log.w("VenomStudio", "Backend " + sel + ": " + bc.note); } catch (Throwable ignored) {}
@@ -890,6 +919,10 @@ public final class ImageClient {
             out.put("ready", true);
             out.put("vulkanAvailable", vk != null);
             out.put("openclAvailable", cl != null);
+            // Mali Vulkan diffusion produces corrupted images on current drivers.
+            // The app blocks that path (OpenCL if present, otherwise CPU); expose it
+            // so the UI can explain the fallback instead of claiming GPU generation.
+            out.put("maliVulkanBlocked", isMaliVulkan(vk));
             out.put("probing", probing);
             if (vk != null) out.put("vulkanDevice", vk.name);
             if (cl != null) out.put("openclDevice", cl.name);

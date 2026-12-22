@@ -14,19 +14,22 @@ binaries use `$ORIGIN/../lib` as runpath.
 The backend `<select>` offers `auto`, `vulkan`, `opencl`, `both`, `cpu`.
 Legacy `gpu` still loads and is treated as `auto`.
 
-- `auto` — picks the first GPU the probe reports. On Mali Vulkan iGPUs the UNet
-  runs on the GPU with `diffusion=<device>,te=cpu,vae=cpu` because GPU VAE
-  decode is slower than CPU on these small graphs; other GPUs let the engine
-  choose its full-GPU default (no `--backend` argument).
+- `auto` — picks the first GPU the probe reports, except on Mali Vulkan:
+  that path is known to corrupt diffusion output, so Auto uses OpenCL when
+  the probe reports it and otherwise runs on CPU. On other GPUs the engine
+  picks its full-GPU default (no `--backend` argument).
 - `vulkan` / `opencl` — exact device id (`Vulkan0` / `OpenCL0`) is passed as
   `--backend <id>`; if the probe did not list that device, the app falls back
-  (OpenCL → OpenCL engine binary, then CPU).
+  (OpenCL → OpenCL engine binary, then CPU). Selecting `vulkan` on a Mali GPU
+  is routed to CPU with a status note instead of producing a corrupt image.
 - `both` — maps to `diffusion=<device>,te=cpu,vae=cpu`; the text encoder and
-  VAE always run on CPU.
+  VAE always run on CPU. On Mali it uses OpenCL diffusion if available,
+  otherwise CPU.
 - `cpu` — CPU only.
 
-On any GPU-related engine error the app automatically falls back to CPU
-(Toast + retry) instead of leaving the UI stuck on a dead GPU.
+On any GPU-related engine error the UI automatically switches to CPU
+(Toast + retry) instead of leaving the task stuck on a dead GPU, and
+Image Studio shows the active Mali fallback in its device/backend status lines.
 
 ## Device probe
 
@@ -60,64 +63,71 @@ The rebuilt binary is patched to need `libvulkan.so` (the Android system
 soname, not the SDK's `libvulkan.so.1`) and keeps the `$ORIGIN/../lib`
 runpath.
 
+## Mali Vulkan diffusion corruption (unresolved)
+
+The queue and buffer-address fixes above stop the `vkQueueSubmit` crash, and
+Vulkan can run image generation to completion. However the resulting image is
+**corrupted** on Mali-G57 / MT6789 (MediaTek), so it is not a usable output
+path yet.
+
+- A node-by-node comparison of Vulkan against the CPU graph shows numeric
+  drift starting deep in the UNet: around node 563 the relative error is
+  ~1.8%, and by node 600 it is ~2.4% (`maxdiff≈0.068`, `rms≈0.0106`). These
+  small differences grow through the remaining blocks and turns the decoded
+  image into noise.
+- Tested without success: explicit Vulkan flash attention, disabling FP16
+  tensors, disabling shader fusion, forcing direct convolution, and other
+  conservative execution variants. The comparison harness stalled/OOM-killed
+  around node 600, so the exact failing op is not yet isolated.
+- OpenCL is not available on this Mali device: `sd-cli-opencl` reports
+  `ggml_opencl: platform IDs not available` and ggml's OpenCL backend targets
+  Adreno. Mali acceleration is therefore unavailable for diffusion.
+
+`ImageClient` treats Mali Vulkan diffusion as blocked: `auto` uses OpenCL
+when the probe actually reports it, otherwise CPU; explicit `vulkan` and
+`both` also fall back to CPU instead of returning a corrupt PNG. This is
+reported in the Image Studio device/backend status text.
+
 ## Flash attention at higher resolutions
 
-Without flash attention, Vulkan attention materialises the QK^T matrix. At
-512×512 (4096 tokens at SD 1.5) that FP32 matrix is about 1 GiB, which
-exceeds the buffer limit ggml-vulkan accepts on Mali, so the scheduler
-silently moves that part of the UNet to the CPU:
-
-- 512×512, 1 step, `diffusion=Vulkan0,te=cpu,vae=cpu`, default auto flash
-  probe → probe timed out, flash off: UNet compute buffers 250.8 MB VRAM +
-  **1054.6 MB RAM on CPU**; step took **388.75 s** (about 6.5 minutes on all
-  8 CPU cores); VAE decode (CPU) 148.07 s; total ≈ 9.5 min for one step.
-- Same run with `--attn-type flash`: UNet buffers 246.1 MB VRAM + 0.58 MB
-  CPU; step took **109.68 s** (3.5× faster); VAE decode (CPU) 149.89 s;
-  total ≈ 4.4 min. Output matches the non-flash image.
-
-`ImageClient` therefore passes `--attn-type diffusion=flash` for every
-Vulkan GPU generation, not only at 512px+. Besides keeping the UNet on the
-GPU, the generic Vulkan attention path produces structured/repeated noise
-on mobile drivers such as Mali-G57 (the same symptom as upstream sd.cpp
-issue #1449, where explicit Vulkan flash attention fixes the output). The
-`auto` probe in `sd.cpp` can exhaust its time budget on slow phone GPUs
-before it gets to flash attention, so the explicit flag is required.
+This optimization is retained for non-Mali Vulkan GPUs. Without flash
+attention, Vulkan attention materialises the QK^T matrix. At 512×512 (4096
+tokens at SD 1.5) that FP32 matrix is about 1 GiB, which exceeds the buffer
+limit ggml-vulkan accepts on Mali, so the scheduler can silently move that
+part of the UNet to the CPU. The generic Vulkan attention path has also
+been reported to produce structured/repeated noise on some mobile drivers
+(upstream sd.cpp issue #1449). `ImageClient` passes `--attn-type
+diffusion=flash` for Vulkan GPU generation, and the explicit flag avoids
+`sd-cli`'s auto probe timing out on slow phone GPUs. On Mali this path is
+currently disabled entirely by the corruption workaround above.
 
 ## Quality tiers and Auto detection
 
 Attention cost grows with the square of the token count, so phone-friendly
 presets are deliberately small. `Auto (detect)` resolves to:
 
-- `Fast` — 256×256, 8 steps, `euler_a`: default on GPU phones below 8 GB RAM
-  (and on CPU-only phones). Completes in a few minutes on a Mali-G57.
+- `Fast` — 256×256, 8 steps, `euler_a`: default on phones below 8 GB RAM
+  (and on CPU-only phones, including Mali where Vulkan diffusion is blocked).
 - `Low` — 512×512, 20 steps, `euler_a`: GPU phones with 8–12 GB RAM (or
   CPU-only devices with 12 GB+).
 - `Mid` — 768×768, 25 steps, `dpm++2m`: GPU phones with 12–16 GB RAM.
 - `High` — 1024×1024, 30 steps, `dpm++2m`: GPU phones with 16 GB+ RAM.
 
 The UI also exposes an explicit Fast option, and width/height/steps can
-always be overridden manually. Mid/High take many minutes per step on
-low-end mobile GPUs such as Mali-G57; 256–512px is the practical range there.
+always be overridden manually. On CPU-only low-end phones mid/high sizes and
+step counts can take many minutes; 256–512px is the practical range there.
 Generation progress only trusts real sampling lines (`1/8 - ...s/it`,
 `step 5/20`), not tensor loading counters, and shows VAE decoding separately
 before marking 100% when the PNG is saved.
 
-## Verified on TECNO KM6 (MediaTek MT6789, Mali-G57 MC2) at 512×512
-
-- 512×512, 1 step, `diffusion=Vulkan0,te=cpu,vae=cpu` + flash attention:
-  PNG saved (592 KB), UNet 109.68 s, VAE (CPU) 149.89 s.
-- VAE decode on CPU is the remaining slow stage at high resolution
-  (~2.5 min at 512×512); the `both` backend is faster than full `auto` here
-  because Vulkan VAE attention is slow on Mali.
-
 ## Verified on TECNO KM6 (MediaTek MT6789, Mali-G57 MC2)
 
 - `--list-devices` reports `Vulkan0  Mali-G57 MC2` and `CPU  CPU`.
-- Vulkan image generation now works: 256×256, 4 steps with
-  `--backend diffusion=Vulkan0,te=cpu,vae=cpu` completes and saves the PNG.
-- GPU sampling was ~26 s/step for SD 1.5 Q4_0 (CPU is ~38 s/step), and VAE
-  decode on the Mali GPU is slower than on CPU (89 s vs 42 s at 256×256),
-  so `both` (diffusion on GPU, TE/VAE on CPU) is the faster choice here.
+- CPU reference generation works: 512×512, 4 steps, `euler_a` took 71.5 s
+  for sampling and 44.1 s for VAE decode and saved the PNG. This is the path
+  Auto selects on this phone now that Mali Vulkan diffusion is blocked.
+- Vulkan runs after the queue/buffer patches but still produces corrupted
+  output (see above), so it is not used by the app.
 - OpenCL: `sd-cli-opencl` needs `libOpenCL.so` (public vendor library on this
   device). ggml's OpenCL backend targets Adreno and rejects Mali-G57, so no
   OpenCL acceleration on this phone. On Adreno (Qualcomm) devices the OpenCL
@@ -127,6 +137,8 @@ before marking 100% when the PNG is saved.
 
 ## Known limitations
 
+- Mali Vulkan diffusion output is corrupted; the app falls back to
+  OpenCL/CPU. Fixing the numeric drift needs the failing Vulkan op isolated.
 - GPU temperature and VRAM are not exposed to ordinary apps on the TECNO
   KM6 (thermal sysfs is SELinux-denied and `/proc/ged` has no temperature or
   VRAM query), so the Monitor shows “—” for those.

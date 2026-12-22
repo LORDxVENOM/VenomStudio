@@ -26,7 +26,14 @@ no token limits: everything runs on your phone.
   answer directly without tools, and the agent won't inspect model files
   unless asked
 - **Wifey (floating companions)** — open the Wifey tab to create
-  companion characters with their own name and look. Each Wifey stays on
+  companion characters with their own name and look. Three original
+  characters are bundled — Mochi (pink bunny), Luna (lavender cat) and
+  Ember (coral fox) — each drawn and animated by the Rust Wifey engine
+  (`rust/venomcore/src/wifey.rs`) with idle, wander and bounce behaviors,
+  drag-and-dangle physics, landing reactions, tap particles and shadows.
+  Bring your own animation too: Animated file (GIF, WebP, APNG or still
+  image), Sprite sheet (columns/rows/FPS/frame count) or Frame folder
+  (numbered PNG/WebP/JPEG frames). Each Wifey stays on
   your screen over other apps like a floating pet (needs “display over
   other apps” permission); tap her to chat, hear replies with your
   offline TTS voice in the selected app language, or ask her to open any
@@ -45,7 +52,10 @@ no token limits: everything runs on your phone.
 - **Image Studio** — single-file diffusion GGUFs (SD 1.5/2.x/SDXL…),
   Vulkan/OpenCL acceleration with flash attention at 512px and above,
   practical quality tiers (Auto picks Fast 256×256 on 8 GB-class phones,
-  higher tiers on larger-RAM devices), and "Recommended for this device"
+  higher tiers on larger-RAM devices), and "Recommended for this device".
+  On Mali GPUs where Vulkan diffusion is known to corrupt the image,
+  Auto uses OpenCL if available and otherwise falls back to CPU so the
+  saved PNG is reliable
 - **Models** — built-in catalog, Hugging Face search, paste-a-link and
   local import; resumable downloads that survive restarts
 - **Editor + Terminal + Git** — file manager, Android shell or bundled
@@ -89,4 +99,6 @@ folders first.
 
 GPLv3 for this project's own code (see `LICENSE`). Bundled third-party
 components keep their own licenses (llama.cpp, stable-diffusion.cpp,
-proot, Termux packages, LiteRT-LM, …).
+proot, Termux packages, LiteRT-LM, …). See `THIRD_PARTY_NOTICES.md` for
+the animaEngine MIT attribution and license text covering the Wifey
+animation engine design.
