@@ -225,6 +225,16 @@ public final class ImageClient {
                         cmd.add("--backend");
                         cmd.add(effectiveBackend.trim());
                     }
+                    // Force Vulkan flash attention. ggml-vulkan's generic attention
+                    // path produces structured noise on some mobile drivers (Mali),
+                    // and on the engine's auto probe the first flash compile can
+                    // time out on a slow phone GPU, silently leaving flash off. The
+                    // generic path also materialises a QK^T matrix that at 512x512
+                    // moves work to the CPU. Flash avoids both problems.
+                    if (bc != null && bc.hasGpu && "vulkan".equals(bc.api)) {
+                        cmd.add("--attn-type");
+                        cmd.add("diffusion=flash");
+                    }
                     cmd.add("-o"); cmd.add(outFile.getAbsolutePath());
                     cmd.add("-v");
 
@@ -252,6 +262,7 @@ public final class ImageClient {
                     String line;
                     StringBuilder log = new StringBuilder();
                     int lastStep = 0;
+                    int stage = 0; // 0 = loading, 1 = denoising, 2 = VAE decoding
                     String phase = "loading";
                     long lastEmit = 0;
                     final boolean[] thermalPaused = new boolean[]{false};
@@ -262,26 +273,71 @@ public final class ImageClient {
                         try { android.util.Log.v("VenomStudio", "[sd] " + line); } catch (Throwable ignored) {}
                         if (log.length() < 12000) log.append(line).append('\n');
 
-                        // Parse step/total (common sd.cpp forms: "5/20", "step 5/20", "steps: 5/20")
+                        // Parse real sampling progress only. The engine also prints
+                        // tensor counters like "loading 686/1130 tensors" and
+                        // "686/686 - 491MB/s" load bars; treating those as steps made
+                        // the UI jump to 686/686 and 100% before denoising started.
+                        // Sampling lines look like "1/8 -  28.90s/it", "1/8 - ETA ...",
+                        // "0/8 - first step" or an explicit "step 5/20".
                         int stepNow = -1;
                         int totalNow = steps;
+                        String lower = line.toLowerCase(java.util.Locale.US);
                         try {
-                            java.util.regex.Matcher sm = java.util.regex.Pattern.compile("(?i)(?:step\\s*[:=]?\\s*)?(\\d{1,4})\\s*/\\s*(\\d{1,4})").matcher(line);
+                            boolean samplingLine = lower.contains("s/it") || lower.contains("it/s")
+                                    || lower.contains("first step");
+                            java.util.regex.Matcher sm = java.util.regex.Pattern
+                                    .compile("(?i)(?:steps?\\s*[:=]?\\s*)?(\\d{1,4})\\s*/\\s*(\\d{1,4})").matcher(line);
                             if (sm.find()) {
-                                stepNow = Integer.parseInt(sm.group(1));
-                                totalNow = Integer.parseInt(sm.group(2));
+                                boolean explicitStep = lower.matches("(?s).*\\bsteps?\\s*[:=]?\\s*\\d{1,4}\\s*/\\s*\\d{1,4}\\b.*");
+                                if (samplingLine || explicitStep) {
+                                    stepNow = Integer.parseInt(sm.group(1));
+                                    totalNow = Integer.parseInt(sm.group(2));
+                                }
                             }
                         } catch (Exception ignored) {}
-                        String lower = line.toLowerCase(java.util.Locale.US);
-                        if (lower.contains("loading") || lower.contains("load model") || lower.contains("loading model")) phase = "loading";
-                        else if (lower.contains("vae") || lower.contains("decode")) phase = "decoding";
-                        else if (stepNow >= 0 || lower.contains("sampling") || lower.contains("denois") || lower.contains("it/s")) phase = "denoising";
-                        if (stepNow > lastStep) lastStep = stepNow;
+                        // Stage only moves forward: loading -> denoising -> decoding.
+                        // The engine logs VAE graph/load lines while planning the model
+                        // (before sampling) and "loading N/1130 tensors" again for the
+                        // VAE after sampling, so naive keyword matching regressed the UI.
+                        if (lower.contains("sampling started")) {
+                            // New sampling pass: reset step so values from an earlier
+                            // pass or model load never leak into this one.
+                            if (stage < 1) stage = 1;
+                            lastStep = 0;
+                            try {
+                                java.util.regex.Matcher tm = java.util.regex.Pattern
+                                        .compile("(?i)steps\\s*=\\s*(\\d{1,4})\\s*,").matcher(line);
+                                if (tm.find()) totalNow = Integer.parseInt(tm.group(1));
+                                else {
+                                    tm = java.util.regex.Pattern
+                                            .compile("(?i)steps\\s*=\\s*(\\d{1,4})").matcher(line);
+                                    if (tm.find()) totalNow = Integer.parseInt(tm.group(1));
+                                }
+                            } catch (Exception ignored) {}
+                        }
+                        if (stepNow >= 0) {
+                            if (stage < 1) stage = 1;
+                            if (stepNow > lastStep) lastStep = stepNow;
+                        }
+                        if (stage >= 1 && (lower.contains("sample completed")
+                                || lower.contains("vae_decode") || lower.contains("vae build")
+                                || lower.contains("vae compute"))) {
+                            stage = 2;
+                        }
+                        phase = stage == 0 ? "loading" : (stage == 1 ? "denoising" : "decoding");
                         if (totalNow <= 0) totalNow = steps;
 
-                        int pct = parsePercent(line);
-                        if (pct < 0 && totalNow > 0 && lastStep > 0) {
-                            pct = Math.max(0, Math.min(100, (lastStep * 100) / totalNow));
+                        // Loading stays at 0%. Denoising steps fill 0-95% of the bar;
+                        // VAE decode is 97%; the final 100% is only sent after the
+                        // PNG is saved.
+                        int pct;
+                        if (stage == 0) {
+                            pct = 0;
+                        } else if (stage == 2) {
+                            pct = 97;
+                        } else {
+                            pct = (lastStep > 0 && totalNow > 0)
+                                    ? Math.min(95, Math.max(1, (lastStep * 95) / totalNow)) : 0;
                         }
 
                         long now = System.currentTimeMillis();
@@ -453,7 +509,26 @@ public final class ImageClient {
                 bc.hasGpu = true;
                 bc.gpuDev = firstGpu.name;
                 bc.api = firstGpu.api;
-                bc.note = "Auto: " + firstGpu.name + " (" + firstGpu.api.toUpperCase(java.util.Locale.US) + ")";
+                String gpuName = firstGpu.name == null ? "" : firstGpu.name.toLowerCase(java.util.Locale.US);
+                boolean maliVulkan = "vulkan".equals(firstGpu.api) && gpuName.contains("mali");
+                // Mali Vulkan currently produces corrupted SD outputs on some drivers
+                // (e.g. Mali-G57/MT6789). Prefer OpenCL on Mali when available; it uses
+                // the GPU and avoids the broken Vulkan path. Fall back to Vulkan only if
+                // OpenCL is not reported.
+                if (maliVulkan && opencl != null) {
+                    bc.cli = opencl.cli;
+                    bc.gpuDev = opencl.name;
+                    bc.api = opencl.api;
+                    bc.backendArg = "diffusion=" + opencl.id + ",te=cpu,vae=cpu";
+                    bc.note = "Auto: " + opencl.name + " (OPENCL) diffusion, TE/VAE on CPU (Mali Vulkan workaround)";
+                } else if (maliVulkan) {
+                    // No OpenCL device reported: keep Vulkan diffusion but warn.
+                    bc.cli = firstGpu.cli;
+                    bc.backendArg = "diffusion=" + firstGpu.id + ",te=cpu,vae=cpu";
+                    bc.note = "Auto: " + firstGpu.name + " (VULKAN) diffusion, TE/VAE on CPU";
+                } else {
+                    bc.note = "Auto: " + firstGpu.name + " (" + firstGpu.api.toUpperCase(java.util.Locale.US) + ")";
+                }
             } else {
                 bc.note = "Auto: CPU" + (detectSystemGpuName() != null ? " (system GPU present but sd-cli probe listed no device)" : "");
             }
@@ -463,6 +538,11 @@ public final class ImageClient {
 
         if (sel.equals("both")) {
             Dev target = vulkan != null ? vulkan : opencl;
+            // Prefer OpenCL on Mali: Vulkan diffusion is known-broken on some Mali drivers.
+            if (target != null && "vulkan".equals(target.api) && target.name != null
+                    && target.name.toLowerCase(java.util.Locale.US).contains("mali") && opencl != null) {
+                target = opencl;
+            }
             if (target != null) {
                 bc.cli = target.cli;
                 bc.hasGpu = true;
@@ -470,6 +550,7 @@ public final class ImageClient {
                 bc.api = target.api;
                 bc.backendArg = "diffusion=" + target.id + ",te=cpu,vae=cpu";
                 bc.note = "Both: diffusion on " + target.name + " (" + target.api.toUpperCase(java.util.Locale.US) + "), text encoder/VAE on CPU";
+                if ("opencl".equals(target.api)) bc.note += " (Mali Vulkan workaround)";
                 notify(listener, bc.note);
             } else {
                 bc.backendArg = "cpu";

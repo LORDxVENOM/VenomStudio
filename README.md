@@ -43,7 +43,9 @@ no token limits: everything runs on your phone.
   bridge when `sysfs_ged` nodes are blocked by SELinux.
   Nothing leaves the device; sensors the OS does not expose show “—”
 - **Image Studio** — single-file diffusion GGUFs (SD 1.5/2.x/SDXL…),
-  Vulkan/OpenCL acceleration, "Recommended for this device"
+  Vulkan/OpenCL acceleration with flash attention at 512px and above,
+  practical quality tiers (Auto picks Fast 256×256 on 8 GB-class phones,
+  higher tiers on larger-RAM devices), and "Recommended for this device"
 - **Models** — built-in catalog, Hugging Face search, paste-a-link and
   local import; resumable downloads that survive restarts
 - **Editor + Terminal + Git** — file manager, Android shell or bundled

@@ -15,7 +15,7 @@ import java.util.Map;
 
 /** Installs the bundled native engine (llama.cpp + git) into app-private storage. */
 public final class Engine {
-    public static final String VERSION = "1.9.1-vulkan-opencl";
+    public static final String VERSION = "1.9.2-vulkan-opencl";
     private static final Object LOCK = new Object();
 
     public interface Progress { void onProgress(long done, long total, String file); }

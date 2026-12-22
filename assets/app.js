@@ -319,7 +319,7 @@
     document.documentElement.style.setProperty('--dim', String((Number(S.settings.dim)||0) / 100));
     document.documentElement.style.setProperty('--card-alpha', String((Number(S.settings.cardAlpha)||62) / 100));
     document.documentElement.style.setProperty('--font', (Number(S.settings.fontSize)||14) + 'px');
-    document.documentElement.setAttribute('data-glass', (S.settings.bgImage ? '1' : '1'));
+    document.documentElement.setAttribute('data-glass', '1');
     $('#themeIcon').innerHTML = '<use href="#i-' + (t === 'light' ? 'sun' : 'moon') + '"/>';
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.content = t === 'light' ? '#f5f5f7' : (t === 'purple' ? '#120d1d' : '#0f0f12');
@@ -464,8 +464,8 @@
         <h2>Add your first model</h2>
         <p class="lead">Pick a local model to power chat. You can download a recommended one, or import a model file you already have.</p>
         <div class="model-pick-grid">
-          <div class="pick-card" id="obCatalog"><div class="big">⬇️</div><strong>Download from catalog</strong><span>Recommended GGUF models with size and RAM info.</span></div>
-          <div class="pick-card" id="obImport"><div class="big">📁</div><strong>Import from phone</strong><span>Pick a .gguf or .tflite / .litertlm file you already downloaded.</span></div>
+          <div class="pick-card" id="obCatalog"><svg class="pick-ico"><use href="#i-download"/></svg><strong>Download from catalog</strong><span>Recommended GGUF models with size and RAM info.</span></div>
+          <div class="pick-card" id="obImport"><svg class="pick-ico"><use href="#i-folder"/></svg><strong>Import from phone</strong><span>Pick a .gguf or .tflite / .litertlm file you already downloaded.</span></div>
         </div>
         <div id="obModelArea" style="margin-top:16px"></div>
         <div class="onboard-actions"><div class="left"><button class="big-btn secondary" id="obBack">Back</button></div><div class="right"><button class="big-btn secondary" id="obSkip">Skip for now</button></div></div>`;
@@ -924,9 +924,9 @@
 
   function loadImageTier() {
     try {
-      const raw = jcall('resolveImageTier') || {pref:'auto',resolved:'low',width:512,height:512,steps:20,sampler:'lcm'};
+      const raw = jcall('resolveImageTier') || {pref:'auto',resolved:'fast',width:256,height:256,steps:8,sampler:'euler_a'};
       S.image.tierPref = raw.pref || S.settings.imageTier || 'auto';
-      S.image.tierResolved = raw.resolved || 'low';
+      S.image.tierResolved = raw.resolved || 'fast';
       const sel = $('#imageTier'); if (sel) sel.value = S.image.tierPref;
       applyImageTier(raw, false);
     } catch(e) {}
@@ -936,7 +936,7 @@
     S.settings.imageTier = tier;
     S.image.tierPref = tier;
     try {
-      const raw = jcall('resolveImageTier') || {pref:tier,resolved:tier,width:512,height:512,steps:20};
+      const raw = jcall('resolveImageTier') || {pref:tier,resolved:tier,width:256,height:256,steps:8};
       S.image.tierResolved = raw.resolved || tier;
       applyImageTier(raw, true);
     } catch(e) {}
@@ -1385,15 +1385,15 @@
       <h4>ADD MODEL</h4>
       <button class="add-item" id="addHf">
         <div class="left"><strong>Add from Hugging Face</strong><span>Search and download GGUF / LiteRT</span></div>
-        <div class="right-ico">🤗</div>
+        <div class="right-ico"><svg class="ico"><use href="#i-cloud"/></svg></div>
       </button>
       <button class="add-item" id="addLocal">
         <div class="left"><strong>Add Local Model</strong><span>Pick a file already on your phone</span></div>
-        <div class="right-ico">📁</div>
+        <div class="right-ico"><svg class="ico"><use href="#i-folder"/></svg></div>
       </button>
       <button class="add-item" id="addRemote">
         <div class="left"><strong>Add Remote Model</strong><span>Paste a direct download URL</span></div>
-        <div class="right-ico">☁️</div>
+        <div class="right-ico"><svg class="ico"><use href="#i-link"/></svg></div>
       </button>`;
     $('#screen-models').appendChild(menu);
     $('#addClose').onclick = toggleAddMenu;
@@ -3232,7 +3232,8 @@
     // Display / FPS / thermal / uptime
     set('monRefresh', num(d.refreshHz) ? (Number(d.refreshHz).toFixed(Number(d.refreshHz) % 1 ? 1 : 0) + ' Hz') : '—');
     set('monFps', String(S.monitor.fps || 0));
-    set('monThermal', d.thermalStatus ? String(d.thermalStatus) : '—');
+    const hr = num(d.thermalHeadroom);
+    set('monThermal', (d.thermalStatus ? String(d.thermalStatus) : '—') + (hr != null ? ' · ' + Number(hr).toFixed(2) : ''));
     set('monUptime', fmtUptime(d.uptimeSec));
     // Per-core rows
     const cores = Array.isArray(d.cores) ? d.cores : [];
@@ -3511,6 +3512,7 @@
 
   function renderSettings() {
     const s = S.settings;
+    const appVer = String(jcall('appVersion') || '') || '1.9.6';
     const langOpts = (window.I18N ? I18N.languages : [{code:'en',label:'English'}]).map(l =>
       `<option value="${esc(l.code)}"${(s.language||'en')===l.code?' selected':''}>${esc(l.label)}</option>`).join('');
     $('#settingsBody').innerHTML = `
@@ -3587,7 +3589,7 @@
 
       <div class="setting-card">
         <h3>About</h3>
-        <p>VenomStudio 1.9.4 · offline AI coding studio for Android.</p>
+        <p>VenomStudio ${esc(appVer)} · offline AI coding studio for Android.</p>
         <div class="setting-row"><div><label>Privacy</label><span class="hint">No cloud AI. No account. No token limits. Model files stay on your device.</span></div></div>
         <div class="setting-row"><div><label>Reset onboarding</label><span class="hint">Show the setup flow again.</span></div><div class="control"><button class="ghost-btn" id="resetOb">Reset</button></div></div>
       </div>`;
@@ -3961,9 +3963,9 @@
 
   function mcAttachSheet() {
     showSheet(`<h3>Add to Minecraft chat</h3><p>Attach local content to your next message. Everything stays on-device.</p>
-      <div class="pick-card" data-mcatt="image"><div class="big">🖼️</div><strong>Photo / Image</strong><span>The model sees the image directly.</span></div>
-      <div class="pick-card" data-mcatt="file"><div class="big">📄</div><strong>Document / File</strong><span>Text files are read into the prompt.</span></div>
-      <div class="pick-card" data-mcatt="files"><div class="big">📁</div><strong>From Files</strong><span>Attach any file from your workspace.</span></div>`);
+      <div class="pick-card" data-mcatt="image"><svg class="pick-ico"><use href="#i-image"/></svg><strong>Photo / Image</strong><span>The model sees the image directly.</span></div>
+      <div class="pick-card" data-mcatt="file"><svg class="pick-ico"><use href="#i-file-text"/></svg><strong>Document / File</strong><span>Text files are read into the prompt.</span></div>
+      <div class="pick-card" data-mcatt="files"><svg class="pick-ico"><use href="#i-folder"/></svg><strong>From Files</strong><span>Attach any file from your workspace.</span></div>`);
     $$('#sheetRoot [data-mcatt]').forEach(el => el.onclick = () => {
       const a = el.dataset.mcatt;
       closeSheet();
@@ -4541,10 +4543,10 @@
   // ---------- attachments ----------
   function openAttachSheet() {
     showSheet(`<h3>Add to Chat</h3><p>Attach local content to your next message. Everything stays on-device.</p>
-      <div class="pick-card" data-att="camera"><div class="big">📷</div><strong>Camera Photo</strong><span>Take a photo with your camera to attach directly to the chat.</span></div>
-      <div class="pick-card" data-att="image"><div class="big">🖼️</div><strong>Photo / Image</strong><span>The AI sees the image with a Vision model (SmolVLM / Qwen2.5-VL). Big photos are shrunk first.</span></div>
-      <div class="pick-card" data-att="file"><div class="big">📄</div><strong>Document / File</strong><span>Copied from your phone into the chat. Text files are read into the prompt.</span></div>
-      <div class="pick-card" data-att="files"><div class="big">📁</div><strong>From Files</strong><span>Attach any file from your workspace without copying it first.</span></div>`);
+      <div class="pick-card" data-att="camera"><svg class="pick-ico"><use href="#i-camera"/></svg><strong>Camera Photo</strong><span>Take a photo with your camera to attach directly to the chat.</span></div>
+      <div class="pick-card" data-att="image"><svg class="pick-ico"><use href="#i-image"/></svg><strong>Photo / Image</strong><span>The AI sees the image with a Vision model (SmolVLM / Qwen2.5-VL). Big photos are shrunk first.</span></div>
+      <div class="pick-card" data-att="file"><svg class="pick-ico"><use href="#i-file-text"/></svg><strong>Document / File</strong><span>Copied from your phone into the chat. Text files are read into the prompt.</span></div>
+      <div class="pick-card" data-att="files"><svg class="pick-ico"><use href="#i-folder"/></svg><strong>From Files</strong><span>Attach any file from your workspace without copying it first.</span></div>`);
     $$('#sheetRoot [data-att]').forEach(el => el.onclick = () => {
       const a = el.dataset.att;
       closeSheet();

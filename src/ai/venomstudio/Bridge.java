@@ -1456,6 +1456,11 @@ public final class Bridge {
         modelListCacheTime = 0;
         imageModelListCache = null;
         imageModelListCacheTime = 0;
+        invalidateImageGalleryCache();
+    }
+
+    /** Force the next imageGallery() call to rescan the Images folder. */
+    private void invalidateImageGalleryCache() {
         imageGalleryCache = null;
         imageGalleryCacheTime = 0;
     }
@@ -1743,6 +1748,9 @@ public final class Bridge {
                 }
                 @Override public void onDone(JSONObject result) {
                     activity.setKeepAwake(false);
+                    // The gallery cache lives for minutes; drop it before the UI
+                    // handles imageDone so the new PNG appears immediately.
+                    if (result.has("path")) invalidateImageGalleryCache();
                     emit("imageDone", result);
                     try { if (result.has("path")) emit("imageGalleryChanged", new JSONObject()); } catch (Exception ignored) {}
                 }
@@ -1774,7 +1782,10 @@ public final class Bridge {
             File dir = ImageClient.imagesDir(c);
             if (!f.isFile() || !f.getCanonicalPath().startsWith(dir.getCanonicalPath())) return false;
             boolean ok = f.delete();
-            if (ok) emit("imageGalleryChanged", new JSONObject());
+            if (ok) {
+                invalidateImageGalleryCache();
+                emit("imageGalleryChanged", new JSONObject());
+            }
             return ok;
         } catch (Throwable e) {
             return false;
@@ -2940,6 +2951,15 @@ public final class Bridge {
     @JavascriptInterface
     public String deviceInfo() { return deviceJson().toString(); }
 
+    /** Version shown in Settings → About; kept in sync with the manifest. */
+    @JavascriptInterface
+    public String appVersion() {
+        try {
+            android.content.pm.PackageInfo pi = c.getPackageManager().getPackageInfo(c.getPackageName(), 0);
+            return pi.versionName == null ? "" : pi.versionName;
+        } catch (Exception e) { return ""; }
+    }
+
     private JSONObject deviceJson() {
         JSONObject o = new JSONObject();
         try {
@@ -3504,7 +3524,7 @@ public final class Bridge {
     @JavascriptInterface
     public void setImageTier(String tier) {
         String t = tier == null ? "auto" : tier.trim().toLowerCase(java.util.Locale.US);
-        if (!t.equals("auto") && !t.equals("low") && !t.equals("mid") && !t.equals("high")) t = "auto";
+        if (!t.equals("auto") && !t.equals("fast") && !t.equals("low") && !t.equals("mid") && !t.equals("high")) t = "auto";
         Settings.patch(c, "imageTier", t);
     }
 
@@ -3535,9 +3555,14 @@ public final class Bridge {
             } catch (Throwable ignored) {}
             boolean bigScreen = w >= 1920 || h >= 1080;
             long gb = 1024L * 1024L * 1024L;
-            if (hasGpu && ramTotal >= 6L * gb && bigScreen) return "high";
-            if (hasGpu || ramTotal >= 4L * gb || ramFree >= 2L * gb) return "mid";
-            return "low";
+            // Diffusion on phone GPUs is memory-hungry and attention grows with the
+            // square of the token count. Use the smaller phone-friendly presets
+            // unless the device really has the RAM for 768/1024px generation.
+            if (hasGpu && ramTotal >= 16L * gb && bigScreen) return "high";
+            if (hasGpu && ramTotal >= 12L * gb) return "mid";
+            if (hasGpu && ramTotal >= 8L * gb) return "low";
+            if (!hasGpu && ramTotal >= 12L * gb) return "low";
+            return "fast";
         } catch (Throwable ignored) {}
         return "low";
     }
@@ -3545,8 +3570,9 @@ public final class Bridge {
     private JSONObject tierPreset(String tier) {
         String t = tier == null ? "low" : tier.toLowerCase(java.util.Locale.US);
         int w=512,h=512,steps=20; String sampler="euler_a"; String label="Low";
-        if ("mid".equals(t)) { w=768; h=768; steps=25; sampler="dpmpp_2m"; label="Mid"; }
-        else if ("high".equals(t)) { w=1024; h=1024; steps=30; sampler="dpmpp_2m"; label="High"; }
+        if ("fast".equals(t)) { w=256; h=256; steps=8; sampler="euler_a"; label="Fast"; }
+        else if ("mid".equals(t)) { w=768; h=768; steps=25; sampler="dpm++2m"; label="Mid"; }
+        else if ("high".equals(t)) { w=1024; h=1024; steps=30; sampler="dpm++2m"; label="High"; }
         else { t="low"; w=512; h=512; steps=20; sampler="euler_a"; label="Low"; }
         JSONObject o = new JSONObject();
         try {

@@ -70,6 +70,8 @@ public final class DeviceStats {
             "/sys/class/kgsl/kgsl-3d0/gpubusy",
             "/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage",
             "/sys/class/kgsl/kgsl-3d0/gpu_utilization",
+            "/sys/class/kgsl/kgsl-3d0/gpuload",
+            "/sys/class/kgsl/kgsl-3d0/gpu_load",
             "/sys/class/kgsl/kgsl-3d0/devfreq/gpu_load",
             "/sys/class/kgsl/kgsl-3d0/gpuinfo",
             "/sys/class/misc/mali0/device/utilisation",
@@ -89,12 +91,15 @@ public final class DeviceStats {
 
     private static final String[] GPU_CLOCK_PATHS = {
             "/sys/class/kgsl/kgsl-3d0/gpuclk",
+            "/sys/class/kgsl/kgsl-3d0/gpu_clock",
             "/sys/class/kgsl/kgsl-3d0/devfreq/cur_freq",
             "/sys/class/kgsl/kgsl-3d0/clock_mhz",
             "/sys/kernel/gpu/gpu_clock",
             "/sys/devices/platform/gpusysfs/gpu_clock",
+            "/sys/class/misc/mali0/device/cur_freq",
             "/sys/class/misc/mali0/device/clock",
             "/sys/class/devfreq/gpu/cur_freq",
+            "/sys/kernel/ged/hal/current_frequency",
             "/sys/kernel/ged/hal/current_freqency",
             "/sys/kernel/ged/hal/gpu_clock",
     };
@@ -105,7 +110,7 @@ public final class DeviceStats {
 
     private static final String[] GPU_NODE_FILES = {
             "load", "gpu_load", "utilisation", "utilization", "gpu_busy_percentage",
-            "gpu_busy_percent", "gpu_busy", "gpuinfo",
+            "gpu_busy_percent", "gpu_busy", "gpuload", "gpu_load", "gpu_utilization", "gpuinfo",
     };
 
     private static final String[] GPU_INFO_PATHS = {
@@ -122,6 +127,7 @@ public final class DeviceStats {
     };
 
     private static final String[] VRAM_USED_PATHS = {
+            "/sys/class/kgsl/kgsl/page_alloc",
             "/sys/class/kgsl/kgsl-3d0/gpumem_mapped",
             "/sys/class/kgsl/kgsl-3d0/page_alloc",
             "/sys/class/kgsl/kgsl-3d0/mapped",
@@ -287,6 +293,7 @@ public final class DeviceStats {
             o.put("uptimeSec", SystemClock.elapsedRealtime() / 1000L);
             o.put("timeMs", System.currentTimeMillis());
             o.put("thermalStatus", thermalStatus(context));
+            o.put("thermalHeadroom", thermalHeadroom(context));
         } catch (Throwable ignored) {}
         return o;
     }
@@ -355,10 +362,29 @@ public final class DeviceStats {
         return out;
     }
 
+    private static String cpuFreqBase(int core) {
+        return "/sys/devices/system/cpu/cpu" + core + "/cpufreq/";
+    }
+
+    private static Long currentKhz(int core) {
+        String base = cpuFreqBase(core);
+        Long cur = readLongLine(base + "scaling_cur_freq");
+        if (cur == null || cur <= 0L) cur = readLongLine(base + "cpuinfo_cur_freq");
+        return (cur != null && cur > 0L) ? cur : null;
+    }
+
+    private static Long maxKhz(int core) {
+        String base = cpuFreqBase(core);
+        Long max = readLongLine(base + "cpuinfo_max_freq");
+        if (max == null || max <= 0L) max = readLongLine(base + "scaling_max_freq");
+        if (max == null || max <= 0L) max = maxKhzFromStates(core);
+        return (max != null && max > 0L) ? max : null;
+    }
+
     private static int clockPercent(int core) {
         try {
-            Long cur = readLongLine("/sys/devices/system/cpu/cpu" + core + "/cpufreq/scaling_cur_freq");
-            Long max = readLongLine("/sys/devices/system/cpu/cpu" + core + "/cpufreq/cpuinfo_max_freq");
+            Long cur = currentKhz(core);
+            Long max = maxKhz(core);
             if (cur != null && max != null && max > 0L) {
                 return clampPercent((int) Math.round(Math.max(0L, Math.min(cur, max)) * 100.0 / max));
             }
@@ -370,8 +396,8 @@ public final class DeviceStats {
         long sum = 0L, maxSum = 0L;
         int cores = Runtime.getRuntime().availableProcessors();
         for (int i = 0; i < cores; i++) {
-            Long cur = readLongLine("/sys/devices/system/cpu/cpu" + i + "/cpufreq/scaling_cur_freq");
-            Long max = readLongLine("/sys/devices/system/cpu/cpu" + i + "/cpufreq/cpuinfo_max_freq");
+            Long cur = currentKhz(i);
+            Long max = maxKhz(i);
             if (cur != null && max != null && max > 0L) {
                 sum += Math.max(0L, Math.min(cur, max));
                 maxSum += max;
@@ -380,15 +406,31 @@ public final class DeviceStats {
         return maxSum > 0L ? clampPercent((int) Math.round(sum * 100.0 / maxSum)) : -1;
     }
 
+    private static Long maxKhzFromStates(int core) {
+        long max = -1L;
+        try (BufferedReader r = new BufferedReader(new FileReader(cpuFreqBase(core) + "stats/time_in_state"))) {
+            String line;
+            while ((line = r.readLine()) != null) {
+                String[] p = line.trim().split("\\s+");
+                if (p.length < 2) continue;
+                try {
+                    long f = Long.parseLong(p[0]);
+                    if (f > max) max = f;
+                } catch (NumberFormatException ignored) {}
+            }
+        } catch (Throwable ignored) {}
+        return max > 0L ? max : null;
+    }
+
     private static int[] readCoreClocks(long now) {
         int cores = Runtime.getRuntime().availableProcessors();
         int[] out = new int[cores];
         for (int i = 0; i < cores; i++) {
             long khz = -1L;
-            Long cur = readLongLine("/sys/devices/system/cpu/cpu" + i + "/cpufreq/scaling_cur_freq");
+            Long cur = readLongLine(cpuFreqBase(i) + "scaling_cur_freq");
             if (cur != null && cur > 0L) khz = cur;
             if (khz <= 0L) {
-                Long cur2 = readLongLine("/sys/devices/system/cpu/cpu" + i + "/cpufreq/cpuinfo_cur_freq");
+                Long cur2 = readLongLine(cpuFreqBase(i) + "cpuinfo_cur_freq");
                 if (cur2 != null && cur2 > 0L) khz = cur2;
             }
             if (khz <= 0L) khz = averageKhzFromStates(i);
@@ -415,7 +457,7 @@ public final class DeviceStats {
         if (table.isEmpty()) return -1L;
         long[] prev = prevCoreStates.get(core);
         long weighted = 0L, time = 0L;
-        if (prev != null && prev.length == table.size()) {
+        if (prev != null && prev.length == table.size() * 2) {
             int idx = 0;
             for (Map.Entry<Long, Long> e : table.entrySet()) {
                 long oldFreq = prev[idx * 2];
@@ -511,32 +553,69 @@ public final class DeviceStats {
         } catch (Throwable ignored) {}
     }
 
+    /** First few non-negative integers in a sysfs line; handles "12@600000000" too. */
+    private static long[] leadingLongs(String text, int max) {
+        long[] out = new long[Math.max(1, max)];
+        int n = 0, i = 0, len = text == null ? 0 : text.length();
+        while (i < len && n < max) {
+            char c = text.charAt(i);
+            if (c >= '0' && c <= '9') {
+                long v = 0L;
+                while (i < len) {
+                    char d = text.charAt(i);
+                    if (d < '0' || d > '9') break;
+                    if (v < 1_000_000_000_000_000L) v = v * 10L + (d - '0');
+                    i++;
+                }
+                out[n++] = v;
+            } else {
+                i++;
+            }
+        }
+        if (n == out.length) return out;
+        long[] trimmed = new long[n];
+        System.arraycopy(out, 0, trimmed, 0, n);
+        return trimmed;
+    }
+
+    private static int parseGpuPercentFile(String path, long now) {
+        String text = readText(new File(path));
+        if (text == null) return -1;
+        String name = new File(path).getName();
+        long[] v = leadingLongs(text, 4);
+        if (v.length == 0) return -1;
+        if (name.equals("gpuinfo")) {
+            // Some drivers report a cumulative GPU-busy millisecond counter here.
+            long ms = v[v.length - 1];
+            long[] prev = prevGpuInfo.get(path);
+            prevGpuInfo.put(path, new long[] { ms, now });
+            if (prev != null && now > prev[1] && ms >= prev[0]) {
+                return clampPercent((int) Math.round((ms - prev[0]) * 100.0 / (now - prev[1])));
+            }
+            return -1;
+        }
+        if (name.equals("gpubusy")) {
+            if (v.length >= 2 && v[1] > 0L) {
+                return clampPercent((int) Math.round(v[0] * 100.0 / v[1]));
+            }
+            return -1;
+        }
+        // devfreq "load" is either a plain percentage or "pct@freq" (Exynos
+        // and some other Exynos/MediaTek kernels), where leadingLongs gives pct.
+        if (v[0] <= 100L) return (int) v[0];
+        // A few drivers expose a busy/total pair under gpu_busy or gpu_load.
+        if (v.length >= 2 && v[1] > 0L && (name.contains("busy") || name.contains("load"))
+                && v[0] <= v[1]) {
+            return clampPercent((int) Math.round(v[0] * 100.0 / v[1]));
+        }
+        return -1;
+    }
+
     private static int readGpuPercent(long now) {
         List<String> paths = gpuPercentPathList();
         for (String path : paths) {
             if (path.endsWith("/cur_freq")) continue;
-            int pct = -1;
-            String name = new File(path).getName();
-            if (name.equals("gpubusy")) {
-                Long[] pair = readTwoLongs(path);
-                if (pair != null && pair[1] != null && pair[1] > 0L) {
-                    pct = clampPercent((int) Math.round(pair[0] * 100.0 / pair[1]));
-                }
-            } else {
-                Long v = name.equals("gpuinfo") ? readLastLongLine(path) : readLongLine(path);
-                if (v != null) {
-                    if (name.equals("gpuinfo")) {
-                        // gpuinfo often ends in a cumulative GPU-busy millisecond counter.
-                        long[] prev = prevGpuInfo.get(path);
-                        prevGpuInfo.put(path, new long[] { v, now });
-                        if (prev != null && now > prev[1] && v >= prev[0]) {
-                            pct = clampPercent((int) Math.round((v - prev[0]) * 100.0 / (now - prev[1])));
-                        }
-                    } else {
-                        pct = clampPercent(v.intValue());
-                    }
-                }
-            }
+            int pct = parseGpuPercentFile(path, now);
             if (pct >= 0) return pct;
         }
         // MediaTek GED: /proc/ged is readable by the app SELinux domain even
@@ -586,6 +665,36 @@ public final class DeviceStats {
 
     // ------------------------------------------------------------------ Temps
 
+    private static boolean isGpuTempType(String type) {
+        return type.contains("gpu") || type.contains("g3d") || type.contains("kgsl")
+                || type.contains("mali") || type.contains("xclipse") || type.contains("sgpu")
+                || type.contains("adreno");
+    }
+
+    private static int gpuTempRank(String type) {
+        if (type.contains("gpu-silicon")) return 0;
+        if (type.contains("gpuss") || type.contains("mtktsgpu")) return 1;
+        if (type.contains("gpu-virt") || type.equals("gpu")) return 2;
+        if (type.contains("g3d") || type.contains("adreno")) return 3;
+        if (type.contains("kgsl")) return 4;
+        if (type.contains("mali")) return 5;
+        return 6;
+    }
+
+    private static int cpuTempRank(String type) {
+        if (type.contains("cpu-silicon")) return 0;
+        if (type.contains("cpu-0")) return 1;
+        if (type.contains("cpuss") || type.contains("mtktscpu") || type.contains("cpu")) return 2;
+        if (type.contains("s5p-tmu") || type.contains("exynos")) return 3;
+        if (type.contains("soc")) return 4;
+        if (type.contains("cputop") || type.contains("package") || type.contains("coretemp")
+                || type.contains("k10temp") || type.contains("zenpower") || type.contains("x86_pkg_temp")) return 5;
+        if (type.contains("tsens")) return 6;
+        if (type.contains("cluster") || type.contains("core")) return 7;
+        if (type.contains("big") || type.contains("little")) return 8;
+        return Integer.MAX_VALUE;
+    }
+
     private static void readTemperatures(int[] cpu, int[] gpu) {
         File[] roots = {
                 new File("/sys/class/thermal"),
@@ -605,31 +714,57 @@ public final class DeviceStats {
                     type = type.trim().toLowerCase(Locale.US);
                     int t = readTempC(tempPath);
                     if (t <= 0) continue;
-                    if (type.contains("gpu") || type.contains("g3d") || type.contains("kgsl")
-                            || type.contains("mali") || type.contains("xclipse") || type.contains("sgpu")) {
-                        int rank = type.contains("gpu-silicon") ? 0
-                                : (type.contains("gpuss") || type.contains("mtktsgpu")) ? 1
-                                : (type.contains("gpu-virt") || type.equals("gpu")) ? 2
-                                : type.contains("g3d") ? 3
-                                : type.contains("kgsl") ? 4
-                                : type.contains("mali") ? 5 : 6;
+                    if (isGpuTempType(type)) {
+                        int rank = gpuTempRank(type);
                         if (rank < gpuRank) { gpuRank = rank; gpu[0] = t; }
                         continue;
                     }
-                    int rank = Integer.MAX_VALUE;
-                    if (type.contains("cpu-silicon")) rank = 0;
-                    else if (type.contains("cpu-0")) rank = 1;
-                    else if (type.contains("cpuss") || type.contains("mtktscpu") || type.contains("cpu")) rank = 2;
-                    else if (type.contains("s5p-tmu")) rank = 3;
-                    else if (type.contains("soc")) rank = 4;
-                    else if (type.contains("cputop")) rank = 5;
-                    else if (type.contains("tsens")) rank = 6;
-                    else if (type.contains("cluster")) rank = 7;
-                    else if (type.contains("big") || type.contains("little")) rank = 8;
+                    int rank = cpuTempRank(type);
                     if (rank < cpuRank) { cpuRank = rank; cpu[0] = t; }
                 }
             } catch (Throwable ignored) {}
         }
+        // Many phones hide thermal_zone* from apps but still expose standard
+        // hwmon sensors (e.g. gpu_thermal, soc_thermal, cpu_thermal), so use
+        // them only for whichever value is still missing.
+        if (cpu[0] <= 0 || gpu[0] <= 0) readHwmonTemperatures(cpu, gpu);
+    }
+
+    private static void readHwmonTemperatures(int[] cpu, int[] gpu) {
+        try {
+            File[] chips = new File("/sys/class/hwmon").listFiles(File::isDirectory);
+            if (chips == null) return;
+            int cpuRank = Integer.MAX_VALUE, gpuRank = Integer.MAX_VALUE;
+            int cpuVal = -1, gpuVal = -1;
+            for (File chip : chips) {
+                String chipName = readText(new File(chip, "name"));
+                if (chipName == null) chipName = chip.getName();
+                File[] inputs = chip.listFiles((d, n) -> n.startsWith("temp") && n.endsWith("_input"));
+                if (inputs == null) continue;
+                for (File input : inputs) {
+                    String num = input.getName().substring(4, input.getName().length() - 6);
+                    String label = readText(new File(chip, "temp" + num + "_label"));
+                    String desc = (chipName + " " + (label == null ? "" : label)).toLowerCase(Locale.US);
+                    int rank;
+                    boolean gpuSensor = isGpuTempType(desc);
+                    if (gpuSensor) {
+                        rank = gpuTempRank(desc);
+                    } else {
+                        rank = cpuTempRank(desc);
+                        if (rank == Integer.MAX_VALUE) continue;
+                    }
+                    int t = readTempC(input.getPath());
+                    if (t <= 0) continue;
+                    if (gpuSensor) {
+                        if (rank < gpuRank) { gpuRank = rank; gpuVal = t; }
+                    } else if (rank < cpuRank) {
+                        cpuRank = rank; cpuVal = t;
+                    }
+                }
+            }
+            if (cpu[0] <= 0 && cpuVal > 0) cpu[0] = cpuVal;
+            if (gpu[0] <= 0 && gpuVal > 0) gpu[0] = gpuVal;
+        } catch (Throwable ignored) {}
     }
 
     private static int readTempC(String path) {
@@ -657,6 +792,22 @@ public final class DeviceStats {
             }
         } catch (Throwable ignored) {}
         return "";
+    }
+
+    /** Android's predicted thermal headroom (0 = throttling, 1 = cleared). */
+    private static Object thermalHeadroom(Context context) {
+        try {
+            if (Build.VERSION.SDK_INT >= 30) {
+                PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
+                if (pm != null) {
+                    float h = pm.getThermalHeadroom(10);
+                    if (!Float.isNaN(h) && !Float.isInfinite(h) && h >= 0f && h <= 10f) {
+                        return Math.round(h * 100.0) / 100.0;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        return JSONObject.NULL;
     }
 
     // ------------------------------------------------------------------ Memory
@@ -726,14 +877,14 @@ public final class DeviceStats {
         if (charging || full) discharging = false;
         // Fall back to power_supply nodes when the sticky intent is unavailable.
         if (tempC <= 0) {
-            Long t = readLongLine("/sys/class/power_supply/battery/temp");
+            Long t = readBatteryLong("temp");
             if (t != null) {
                 int c = t > 1000L ? (int) Math.round(t / 1000.0) : (int) (long) t;
                 if (c >= 1 && c <= 120) tempC = c;
             }
         }
         if (voltageMv <= 0) {
-            Long uv = readLongLine("/sys/class/power_supply/battery/voltage_now");
+            Long uv = readBatteryLong("voltage_now");
             if (uv != null && uv > 0L) voltageMv = (int) (Math.abs(uv) / 1000L);
         }
         // Current: BatteryManager returns microamps on most devices; some kernels
@@ -743,18 +894,19 @@ public final class DeviceStats {
             if (bm != null) rawCurrent = bm.getLongProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW);
         } catch (Throwable ignored) {}
         if (rawCurrent == 0L || rawCurrent == Long.MIN_VALUE) {
-            Long sys = readLongLine("/sys/class/power_supply/battery/current_now");
+            Long sys = readBatteryLong("current_now");
+            if (sys == null) sys = readBatteryLong("current_avg");
             if (sys != null) rawCurrent = sys;
         }
-        float amps = rawToAmps(rawCurrent);
+        float amps = rawToAmps(rawCurrent, voltageMv / 1000f);
         float watts = -1f;
         if (amps > 0f && voltageMv > 0) watts = (voltageMv / 1000f) * amps;
         else {
-            Long uw = readLongLine("/sys/class/power_supply/battery/power_now");
+            Long uw = readBatteryLong("power_now");
             if (uw != null && uw != 0L) watts = (float) (Math.abs(uw) / 1000000.0);
         }
         if (statusCode == BatteryManager.BATTERY_STATUS_UNKNOWN) {
-            String st = readText(new File("/sys/class/power_supply/battery/status"));
+            String st = readBatterySys("status");
             if (st != null) {
                 st = st.trim().toLowerCase(Locale.US);
                 charging = st.equals("charging");
@@ -775,10 +927,55 @@ public final class DeviceStats {
         } catch (Throwable ignored) {}
     }
 
-    private static float rawToAmps(long raw) {
+    /**
+     * Read a battery power_supply attribute. Most phones use "battery"; some
+     * expose the same data under "bms" or "main", or behind a differently
+     * named supply whose type is Battery.
+     */
+    private static String readBatterySys(String file) {
+        String[] preferred = { "battery", "bms", "main" };
+        try {
+            for (String dir : preferred) {
+                String v = readText(new File("/sys/class/power_supply/" + dir + "/" + file));
+                if (v != null) return v;
+            }
+            File[] dirs = new File("/sys/class/power_supply").listFiles(File::isDirectory);
+            if (dirs != null) {
+                for (File d : dirs) {
+                    String name = d.getName();
+                    if (name.equals("battery") || name.equals("bms") || name.equals("main")) continue;
+                    String type = readText(new File(d, "type"));
+                    if (type != null && type.toLowerCase(Locale.US).contains("battery")) {
+                        String v = readText(new File(d, file));
+                        if (v != null) return v;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private static Long readBatteryLong(String file) {
+        String v = readBatterySys(file);
+        if (v == null) return null;
+        long[] nums = leadingLongs(v, 1);
+        return nums.length > 0 ? nums[0] : null;
+    }
+
+    private static float rawToAmps(long raw, float voltageV) {
         if (raw == 0L || raw == Long.MIN_VALUE) return 0f;
         long a = Math.abs(raw);
-        if (a < 20000L) return a / 1000f;
+        // BatteryManager documents microamps, but several vendor kernels report
+        // milliamps instead. Values >= 100 mA in microamps are unambiguous; for
+        // smaller readings pick the unit that gives a physically plausible
+        // phone-level power draw (~0.15 W .. 25 W).
+        if (a >= 100000L) return a / 1000000f;
+        float pMicro = (a / 1000000f) * Math.max(voltageV, 0f);
+        float pMilli = (a / 1000f) * Math.max(voltageV, 0f);
+        if (pMicro > 25f) return a / 1000f;
+        if (pMilli > 25f) return a / 1000000f;
+        if (pMicro >= 0.15f) return a / 1000000f;
+        if (pMilli >= 0.15f) return a / 1000f;
         return a / 1000000f;
     }
 

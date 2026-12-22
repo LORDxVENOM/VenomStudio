@@ -15,7 +15,7 @@ html[data-theme="light"]{
 html[data-theme="purple"]{
   --bg:#120d1d; --bg2:#1a1328; --card:rgba(36,27,56,.62); --card-solid:#211936;
   --card2:rgba(52,38,78,.55); --line:rgba(196,170,255,.12); --line2:rgba(196,170,255,.22);
-  --text:#f4efff; --muted:#b9abcF; --muted2:#8f82a8; --accent:#a06bff; --accent2:#c08bff;
+  --text:#f4efff; --muted:#b9abcf; --muted2:#8f82a8; --accent:#a06bff; --accent2:#c08bff;
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--text);font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;font-size:var(--font)}
@@ -47,7 +47,6 @@ html[data-theme="light"] #bg-dim{background:rgba(255,255,255,calc(var(--dim) * .
   backdrop-filter: blur(18px) saturate(120%); -webkit-backdrop-filter: blur(18px) saturate(120%);
   border:1px solid var(--line); box-shadow:var(--shadow);
 }
-html:not([data-glass="1"]) .glass{backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--card-solid)}
 
 /* app layout */
 .app{position:relative;z-index:2;height:100%;display:flex;min-width:0}
@@ -579,8 +578,24 @@ textarea.field{min-height:90px;resize:vertical;line-height:1.5}
 .image-model-row .btn-del svg{width:18px;height:18px}
 .image-model-row .row-desc{margin-top:2px;font-size:12px;color:var(--muted);display:none}
 .image-model-row.expanded .row-desc{display:block}
-.focus-banner{background:#b91c1c;color:#fff;padding:10px 14px;border-radius:999px;font-size:13px;font-weight:700;text-align:center;margin:0 0 12px 0;cursor:pointer;user-select:none}
+.focus-banner{display:flex;align-items:center;justify-content:center;gap:8px;background:#b91c1c;color:#fff;padding:10px 14px;border-radius:999px;font-size:13px;font-weight:600;text-align:center;margin:0 0 12px 0;cursor:pointer;user-select:none}
+.focus-banner .ico{width:16px;height:16px;flex:0 0 16px}
 .focus-banner.hidden{display:none !important}
+
+/* small layout helpers used across screens */
+.composer-lead{width:38px;height:38px;flex:0 0 38px}
+.head-chips{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.row-tight{display:flex;align-items:center;gap:8px}
+.chev-small{font-size:12px;opacity:.8}
+.badge-thermal{background:#7a2d00;color:#ffd7a8}
+.device-line{margin:-2px 0 8px;color:var(--muted);cursor:pointer}
+.block-hint{margin-top:6px;color:var(--muted)}
+.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.row-tools{margin-bottom:10px}
+.row-tools .mini-btn{width:auto;height:34px;padding:0 12px;font-size:12px;white-space:nowrap}
+.grow-input{flex:1;min-width:0}
+.add-item .right-ico .ico{width:20px;height:20px;color:var(--muted)}
+.pick-card .pick-ico{width:28px;height:28px;color:var(--accent);margin-bottom:10px}
 .image-gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
 .image-tile{position:relative;border:1px solid var(--line);border-radius:16px;overflow:hidden;background:rgba(255,255,255,.03);cursor:pointer}
 .image-thumb{aspect-ratio:1/1;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.25);color:var(--muted)}
